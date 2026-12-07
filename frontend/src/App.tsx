@@ -520,10 +520,14 @@ export default function App() {
 
       {tab === 'pilar5' && (
         <div style={cartoonCard}>
-          <h2 style={{ marginTop: 0, fontSize: 20, fontWeight: 900 }}>Pilar 5 · Dev Hub Swagger Live & Guías Interactivas</h2>
-          <p style={{ color: '#475569', fontSize: 13 }}>
-            Endpoint oficial: <code>https://mcp.dropi.co/mcp</code> · Protocolo: <code>MCP Streamable HTTP (2025-03-26)</code>
-          </p>
+          <h2 style={{ marginTop: 0, fontSize: 20, fontWeight: 900 }}>Pilar 5 · Dev Hub Swagger Live & MCP Wrapper</h2>
+          <div style={{ padding: 12, borderRadius: 12, background: '#FFF8EE', border: `2px solid ${INK}`, marginBottom: 14, fontSize: 13 }}>
+            <strong>Endpoint MCP Wrapper (Claude / Cursor / ChatGPT):</strong>{' '}
+            <code>{`${window.location.origin}/mcp`}</code>
+            <div style={{ marginTop: 4, color: '#475569', fontSize: 12 }}>
+              Expone las 4 Super-Tools (<code>safe_create_order</code>, <code>analyze_real_pnl</code>, <code>pre_dispatch_audit</code>, <code>carrier_city_blacklist</code>) + proxy seguro a las 11 herramientas de Dropi.
+            </div>
+          </div>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 12 }}>
             <select
               value={swaggerTool}

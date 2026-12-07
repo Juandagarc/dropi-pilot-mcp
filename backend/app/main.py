@@ -197,9 +197,19 @@ async def get_pre_dispatch(demo: bool = True) -> dict[str, Any]:
         return {"mode": "demo", "items": DEMO_PRE_DISPATCH}
 
     until = date.today().isoformat()
-    frm = (date.today() - timedelta(days=14)).isoformat()
-    res = await client.call_tool("list_orders", {"from": frm, "until": until, "start": 0, "result_number": 50})
-    orders = parse_toon_items(res["raw"])
+    orders: list[dict[str, str]] = []
+    for days_back in (14, 30):
+        frm = (date.today() - timedelta(days=days_back)).isoformat()
+        try:
+            res = await client.call_tool("list_orders", {"from": frm, "until": until, "start": 0, "result_number": 50})
+            orders = parse_toon_items(res["raw"])
+            if orders:
+                break
+        except Exception:
+            continue
+
+    if not orders:
+        return {"mode": "demo_fallback", "items": DEMO_PRE_DISPATCH}
 
     # Prioritize PENDIENTE first, then others, up to 10
     pend = [o for o in orders if "PENDIENTE" in o.get("status", "").upper()]
@@ -428,6 +438,100 @@ async def swagger_call(body: ToolCallIn) -> dict[str, Any]:
 @app.get("/api/resources")
 async def list_static_resources() -> dict[str, Any]:
     return {"resources": list(STATIC_RESOURCES)}
+
+
+# --- MCP Wrapper / Super-Server Endpoint (POST /mcp) ---
+_SUPER_TOOLS = [
+    {
+        "name": "safe_create_order",
+        "description": "Firewall Anti-Devoluciones: valida huella digital del comprador y Read-Only Lock antes de llamar create_order en Dropi.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "phone": {"type": "string"},
+                "name": {"type": "string"},
+                "surname": {"type": "string"},
+                "dir": {"type": "string"},
+                "city": {"type": "string"},
+                "state": {"type": "string"},
+                "products": {"type": "array"},
+                "confirm_write": {"type": "boolean"},
+            },
+            "required": ["phone", "city"],
+        },
+    },
+    {
+        "name": "analyze_real_pnl",
+        "description": "Calcula P&L neto real y tasa de efectividad en rangos >30 días dividiendo automáticamente en ventanas de 30 días.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "from_date": {"type": "string"},
+                "until_date": {"type": "string"},
+                "ad_spend": {"type": "number"},
+            },
+        },
+    },
+    {
+        "name": "pre_dispatch_audit",
+        "description": "Audita órdenes recientes con huella digital y devuelve semáforo RED/YELLOW/GREEN.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "carrier_city_blacklist",
+        "description": "Detecta combinaciones ciudad + transportadora con mayor tasa de devolución.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+]
+
+
+@app.post("/mcp")
+async def mcp_wrapper_endpoint(body: dict[str, Any]) -> dict[str, Any]:
+    method = body.get("method", "")
+    req_id = body.get("id", 1)
+    params = body.get("params") or {}
+
+    if method == "initialize":
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "dropi-pilot-mcp-wrapper", "version": "1.0.0"},
+            },
+        }
+    if method == "notifications/initialized":
+        return {"jsonrpc": "2.0", "id": req_id, "result": {}}
+    if method == "tools/list":
+        return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": _SUPER_TOOLS}}
+    if method == "tools/call":
+        tname = params.get("name", "")
+        targs = params.get("arguments") or {}
+        if tname == "analyze_real_pnl":
+            out = await get_pnl(demo=False, from_date=targs.get("from_date"), until_date=targs.get("until_date"), ad_spend=float(targs.get("ad_spend", 0) or 0))
+            return {"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": str(out)}]}}
+        if tname == "pre_dispatch_audit":
+            out = await get_pre_dispatch(demo=False)
+            return {"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": str(out)}]}}
+        if tname == "carrier_city_blacklist":
+            out = await get_pnl(demo=False)
+            cities = out.get("pnl", {}).get("top_cities", [])
+            return {"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": str(cities)}]}}
+        if tname == "safe_create_order":
+            phone = str(targs.get("phone", ""))
+            chk = await check_phone_live(PreDispatchCheckIn(phone=phone, city=str(targs.get("city", "BOGOTA"))))
+            if chk.get("semaphore") == "RED":
+                return {"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": f"BLOQUEADO POR FIREWALL: {chk.get('recommendation')}"}], "isError": True}}
+            if _STATE["read_only_lock"] and not targs.get("confirm_write"):
+                return {"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": "BLOQUEADO POR READ-ONLY LOCK: pasa confirm_write=true para crear envío real."}], "isError": True}}
+            res = await _STATE["client"].call_tool("create_order", targs, confirm_write=True)
+            return {"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": res.get("raw", "")}]}}
+        # Proxy native Dropi tools
+        res = await _STATE["client"].call_tool(tname, targs, confirm_write=bool(targs.get("confirm_write")))
+        return {"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": res.get("raw", "")}]}}
+
+    return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method not found: {method}"}}
 
 
 _STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
