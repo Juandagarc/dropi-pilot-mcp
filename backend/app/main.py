@@ -400,10 +400,17 @@ async def get_stock_combos(demo: bool = True) -> dict[str, Any]:
                 FROM shopify_products
                 WHERE organization_id = 21 AND title IS NOT NULL
                 ORDER BY id DESC
-                LIMIT 12
+                LIMIT 200
             """)
             rows = cur.fetchall()
             conn.close()
+            cats: list[str] = []
+            if client.access_token:
+                try:
+                    cres = await client.call_tool("list_categories", {})
+                    cats = [c.get("name", "") for c in parse_toon_items(cres["raw"]) if c.get("name")]
+                except Exception:
+                    pass
             if rows:
                 items = []
                 for pid, title, price, stk in rows:
@@ -419,7 +426,7 @@ async def get_stock_combos(demo: bool = True) -> dict[str, Any]:
                         "cost": float(price or 0) * 0.36,
                         "status": st,
                     })
-                return {"mode": "catalog_db", "items": items}
+                return {"mode": "catalog_db", "items": items, "categories": cats}
         except Exception:
             pass
 

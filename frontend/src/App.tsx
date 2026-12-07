@@ -94,6 +94,7 @@ export default function App() {
   const [adSpend, setAdSpend] = useState('500000');
 
   const [stock, setStock] = useState<any[]>([]);
+  const [categories, setCategories] = useState<string[]>([]);
   const [comboPrice, setComboPrice] = useState(279900);
   const [comboCost, setComboCost] = useState(108000);
   const [comboShip, setComboShip] = useState(18000);
@@ -116,7 +117,10 @@ export default function App() {
     fetch(`/api/audit/leaks?${q}`).then((r) => r.json()).then((d) => setLeaksData(d)).catch(() => {});
     fetch(`/api/pilar2/pre-dispatch?${q}`).then((r) => r.json()).then((d) => setPreDispatch(d.items || [])).catch(() => {});
     loadPnl(isDemo);
-    fetch(`/api/pilar4/stock-combos?${q}`).then((r) => r.json()).then((d) => setStock(d.items || [])).catch(() => {});
+    fetch(`/api/pilar4/stock-combos?${q}`).then((r) => r.json()).then((d) => {
+      setStock(d.items || []);
+      setCategories(d.categories || []);
+    }).catch(() => {});
   };
 
   useEffect(() => {
@@ -576,8 +580,17 @@ export default function App() {
       {tab === 'pilar4' && (
         <div style={{ display: 'grid', gap: 18 }}>
           <div style={cartoonCard}>
-            <h2 style={{ marginTop: 0, fontSize: 20, fontWeight: 900 }}>Pilar 4 · Radar de Stock</h2>
-            <div style={{ overflowX: 'auto' }}>
+            <h2 style={{ marginTop: 0, fontSize: 20, fontWeight: 900 }}>Pilar 4 · Todos los Productos ({stock.length}) y Categorías ({categories.length})</h2>
+            {categories.length > 0 && (
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 14 }}>
+                {categories.map((c) => (
+                  <span key={c} style={{ padding: '4px 10px', borderRadius: 999, background: '#FFF8EE', border: `2px solid ${INK}`, fontSize: 11, fontWeight: 800 }}>
+                    {c}
+                  </span>
+                ))}
+              </div>
+            )}
+            <div style={{ overflowX: 'auto', maxHeight: 420, overflowY: 'auto' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                 <thead>
                   <tr style={{ borderBottom: `2.5px solid ${INK}`, textAlign: 'left' }}>
