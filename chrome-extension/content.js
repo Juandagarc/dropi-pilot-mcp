@@ -108,9 +108,12 @@
           return;
         }
         const sem = data.semaphore || "YELLOW";
-        const ret = data.fingerprint?.return_probability ?? 0;
+        const ret = Number(data.fingerprint?.return_probability ?? 0);
+        const del = Number(data.fingerprint?.delivery_probability ?? (100 - ret));
+        const estNet = Math.round((del / 100) * 32000 - (ret / 100) * 19000);
+        const netTxt = estNet >= 0 ? `+$${Math.round(estNet / 1000)}k` : `-$${Math.abs(Math.round(estNet / 1000))}k`;
         badge.style.background = sem === "RED" ? "#FECACA" : sem === "YELLOW" ? "#FDE68A" : "#BBF7D0";
-        badge.textContent = sem === "RED" ? `🔴 ${ret}% Dev` : sem === "YELLOW" ? `🟡 ${ret}% Dev` : "🟢 Segura";
+        badge.textContent = sem === "RED" ? `🔴 ${ret}% Dev · ${netTxt}` : sem === "YELLOW" ? `🟡 ${ret}% Dev · ${netTxt}` : `🟢 Segura · ${netTxt}`;
         badge.onclick = (e) => {
           e.stopPropagation();
           openDrawer(phone, data);

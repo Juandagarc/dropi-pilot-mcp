@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BookOpen, Bot, Check, Copy, Lock, Package, Rocket, ShieldCheck, TrendingUp, Unlock } from 'lucide-react';
+import { BookOpen, Bot, Check, Copy, Lock, Package, Rocket, ShieldCheck, TrendingUp, Unlock, Volume2 } from 'lucide-react';
 
 type Tab = 'pilar0' | 'pilar1' | 'pilar2' | 'pilar3' | 'pilar4' | 'pilar5';
 
@@ -76,6 +76,8 @@ export default function App() {
   const [copiedClaude, setCopiedClaude] = useState(false);
   const [leaksData, setLeaksData] = useState<{ total_at_risk_cop: number; leaks: any[] } | null>(null);
   const [resolvedLeaks, setResolvedLeaks] = useState<Record<string, boolean>>({});
+  const [speaking, setSpeaking] = useState(false);
+  const [copiedMeta, setCopiedMeta] = useState(false);
   const [readOnlyLock, setReadOnlyLock] = useState(true);
   const [demoMode, setDemoMode] = useState(true);
   const [exchanging, setExchanging] = useState(false);
@@ -308,9 +310,48 @@ export default function App() {
                     Dinero en Riesgo Detectado: ${Number(leaksData.total_at_risk_cop || 0).toLocaleString()} COP
                   </h2>
                 </div>
-                <button type="button" onClick={() => loadAll(demoMode)} style={cartoonBtn(DROPI_ORANGE, '#FFFFFF')}>
-                  Escanear Fugas Ahora
-                </button>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!('speechSynthesis' in window)) return;
+                      if (speaking) {
+                        window.speechSynthesis.cancel();
+                        setSpeaking(false);
+                        return;
+                      }
+                      const summary = `Buenos días. DropiPilot detectó ${Number(leaksData.total_at_risk_cop || 0).toLocaleString()} pesos en riesgo hoy. `
+                        + (leaksData.leaks || []).map((l: any) => `${l.title}. ${l.detail}`).join(' ');
+                      const u = new SpeechSynthesisUtterance(summary);
+                      u.lang = 'es-CO';
+                      u.onend = () => setSpeaking(false);
+                      setSpeaking(true);
+                      window.speechSynthesis.speak(u);
+                    }}
+                    style={cartoonBtn(speaking ? '#EF4444' : '#38BDF8', INK)}
+                  >
+                    <Volume2 size={15} /> {speaking ? 'Detener Voz' : 'Escuchar mi Día'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const badCities = (pnl?.top_cities || [])
+                        .filter((c: any) => c.returned > 0 || c.net_cop < 0)
+                        .map((c: any) => c.city);
+                      const txt = (badCities.length ? badCities : ['CALI', 'CASTILLA LA NUEVA']).join(', ');
+                      void navigator.clipboard?.writeText(txt);
+                      setCopiedMeta(true);
+                      window.setTimeout(() => setCopiedMeta(false), 1800);
+                    }}
+                    style={cartoonBtn('#FDE047', INK)}
+                  >
+                    {copiedMeta ? <Check size={14} /> : <Copy size={14} />}
+                    {copiedMeta ? 'Exclusiones Copiadas ✓' : 'Copiar Exclusiones Meta Ads'}
+                  </button>
+                  <button type="button" onClick={() => loadAll(demoMode)} style={cartoonBtn(DROPI_ORANGE, '#FFFFFF')}>
+                    Escanear Fugas Ahora
+                  </button>
+                </div>
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 14, marginTop: 16 }}>
                 {leaksData.leaks?.map((lk: any) => {
