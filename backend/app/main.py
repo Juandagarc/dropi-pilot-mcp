@@ -276,17 +276,27 @@ async def get_pnl(
     if demo or not client.access_token:
         return {"mode": "demo", "pnl": DEMO_PNL}
 
-    until = until_date or date.today().isoformat()
-    frm = from_date or date.today().replace(day=1).isoformat()
+    until_d = date.fromisoformat(until_date) if until_date else date.today()
+    frm_d = date.fromisoformat(from_date) if from_date else until_d.replace(day=1)
+    frm = frm_d.isoformat()
+    until = until_d.isoformat()
+
     all_orders: list[dict[str, str]] = []
-    start = 0
-    while start < 500:
-        res = await client.call_tool("list_orders", {"from": frm, "until": until, "start": start, "result_number": 100})
-        batch = parse_toon_items(res["raw"])
-        all_orders.extend(batch)
-        if len(batch) < 100:
-            break
-        start += 100
+    cur_start = frm_d
+    while cur_start <= until_d and len(all_orders) < 1000:
+        cur_end = min(cur_start + timedelta(days=29), until_d)
+        start = 0
+        while start < 300:
+            res = await client.call_tool(
+                "list_orders",
+                {"from": cur_start.isoformat(), "until": cur_end.isoformat(), "start": start, "result_number": 100},
+            )
+            batch = parse_toon_items(res["raw"])
+            all_orders.extend(batch)
+            if len(batch) < 100:
+                break
+            start += 100
+        cur_start = cur_end + timedelta(days=1)
 
     ent = [o for o in all_orders if o.get("status", "").upper() == "ENTREGADO"]
     dev = [o for o in all_orders if o.get("status", "").upper() == "DEVOLUCION EXITOSA"]
