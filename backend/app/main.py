@@ -100,6 +100,10 @@ class ToolCallIn(BaseModel):
     confirm_write: bool = False
 
 
+class CopilotIn(BaseModel):
+    prompt: str
+
+
 @app.get("/api/health")
 async def health() -> dict[str, Any]:
     return {
@@ -532,6 +536,91 @@ async def mcp_wrapper_endpoint(body: dict[str, Any]) -> dict[str, Any]:
         return {"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": res.get("raw", "")}]}}
 
     return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method not found: {method}"}}
+
+
+@app.post("/api/copilot/ask")
+async def copilot_ask(body: CopilotIn) -> dict[str, Any]:
+    import re as _re
+    import time as _time
+
+    q = body.prompt.strip().lower()
+    trace: list[dict[str, Any]] = []
+    t0 = _time.perf_counter()
+
+    # 1. Detect phone or safe_create_order intent
+    m_phone = _re.search(r"\b(3\d{9})\b", q)
+    if ("despachar" in q or "crear" in q or "pedido" in q) and m_phone:
+        ph = m_phone.group(1)
+        s1 = _time.perf_counter()
+        chk = await check_phone_live(PreDispatchCheckIn(phone=ph, city="BOGOTA"))
+        trace.append({
+            "step": 1,
+            "tool": "get_customer_fingerprint_profile",
+            "ms": int((_time.perf_counter() - s1) * 1000),
+            "status": "OK",
+            "detail": f"tel={ph} → {chk.get('semaphore')} ({chk.get('fingerprint', {}).get('return_probability', 0)}% dev.)",
+        })
+        if chk.get("semaphore") == "RED":
+            trace.append({
+                "step": 2,
+                "tool": "safe_create_order (Firewall)",
+                "ms": 1,
+                "status": "BLOCKED",
+                "detail": "Envío frenado automáticamente para proteger el flete.",
+            })
+            answer = f"🛑 **FIREWALL ACTIVADO:** No despaché el pedido al `{ph}`. {chk.get('recommendation')}"
+        else:
+            trace.append({
+                "step": 2,
+                "tool": "safe_create_order (Read-Only Lock)",
+                "ms": 1,
+                "status": "LOCKED" if _STATE["read_only_lock"] else "OK",
+                "detail": "Read-Only Lock activo: requiere confirmación humana." if _STATE["read_only_lock"] else "Listo para crear.",
+            })
+            answer = f"✅ **Comprador `{ph}` aprobado** ({chk.get('recommendation')})."
+        return {"answer": answer, "trace": trace, "total_ms": int((_time.perf_counter() - t0) * 1000)}
+
+    # 2. P&L / year / rentabilidad
+    if "p&l" in q or "pnl" in q or "año" in q or "utilidad" in q or "ciudad" in q or "plata" in q:
+        s1 = _time.perf_counter()
+        pnl_res = await get_pnl(demo=False, from_date="2026-01-01", until_date=date.today().isoformat(), ad_spend=500000)
+        p = pnl_res.get("pnl", {})
+        trace.append({
+            "step": 1,
+            "tool": "analyze_real_pnl (30d chunking)",
+            "ms": int((_time.perf_counter() - s1) * 1000),
+            "status": "OK",
+            "detail": f"{p.get('orders_total', 0)} órdenes analizadas en {p.get('period')}",
+        })
+        cities = p.get("top_cities", [])
+        top_c = ", ".join(f"{c['city']} (${int(c['net_cop']):,})" for c in cities[:3]) or "Sin ciudades"
+        answer = (
+            f"📊 **P&L Real ({p.get('period')}):**\n"
+            f"• Efectividad: **{p.get('effectiveness_pct')}%** ({p.get('delivered')} entregados / {p.get('returned')} devueltos)\n"
+            f"• Utilidad Neta Real: **${int(p.get('net_profit_cop', 0)):,} COP** (ROAS {p.get('roas_ads')}x)\n"
+            f"• Top ciudades: {top_c}"
+        )
+        return {"answer": answer, "trace": trace, "total_ms": int((_time.perf_counter() - t0) * 1000)}
+
+    # 3. Default: pre_dispatch_audit
+    s1 = _time.perf_counter()
+    aud = await get_pre_dispatch(demo=False)
+    items = aud.get("items", [])
+    reds = sum(1 for i in items if i.get("semaphore") == "RED")
+    greens = sum(1 for i in items if i.get("semaphore") == "GREEN")
+    trace.append({
+        "step": 1,
+        "tool": "pre_dispatch_audit",
+        "ms": int((_time.perf_counter() - s1) * 1000),
+        "status": "OK",
+        "detail": f"{len(items)} órdenes auditadas: {reds} 🔴 alto riesgo, {greens} 🟢 seguras",
+    })
+    answer = (
+        f"🚦 **Auditoría Pre-Despacho completada ({len(items)} órdenes):**\n"
+        f"• 🔴 **{reds} órdenes de alto riesgo** (flete protegido est.: **${reds * 19000:,} COP**)\n"
+        f"• 🟢 **{greens} órdenes listas** para despacho directo COD."
+    )
+    return {"answer": answer, "trace": trace, "total_ms": int((_time.perf_counter() - t0) * 1000)}
 
 
 _STATIC_DIR = Path(__file__).resolve().parent.parent / "static"

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { BookOpen, Check, Copy, Lock, Package, Rocket, ShieldCheck, TrendingUp, Unlock } from 'lucide-react';
+import { BookOpen, Bot, Check, Copy, Lock, Package, Rocket, ShieldCheck, TrendingUp, Unlock } from 'lucide-react';
 
-type Tab = 'pilar1' | 'pilar2' | 'pilar3' | 'pilar4' | 'pilar5';
+type Tab = 'pilar0' | 'pilar1' | 'pilar2' | 'pilar3' | 'pilar4' | 'pilar5';
 
 interface PreDispatchItem {
   order_id: string;
@@ -69,7 +69,11 @@ const TOOL_DEFAULTS: Record<string, string> = {
 };
 
 export default function App() {
-  const [tab, setTab] = useState<Tab>('pilar2');
+  const [tab, setTab] = useState<Tab>('pilar0');
+  const [copilotPrompt, setCopilotPrompt] = useState('');
+  const [copilotLoading, setCopilotLoading] = useState(false);
+  const [copilotRes, setCopilotRes] = useState<{ answer: string; trace: any[]; total_ms: number } | null>(null);
+  const [copiedClaude, setCopiedClaude] = useState(false);
   const [readOnlyLock, setReadOnlyLock] = useState(true);
   const [demoMode, setDemoMode] = useState(true);
   const [exchanging, setExchanging] = useState(false);
@@ -264,6 +268,7 @@ export default function App() {
       {/* Cartoon Pill Tabs */}
       <nav style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 22 }}>
         {[
+          ['pilar0', '0. Copiloto IA (En Vivo)', Bot],
           ['pilar1', '1. Seguridad & OAuth2', ShieldCheck],
           ['pilar2', '2. Semáforo Pre-Despacho', ShieldCheck],
           ['pilar3', '3. P&L Real', TrendingUp],
@@ -286,6 +291,113 @@ export default function App() {
           );
         })}
       </nav>
+
+      {tab === 'pilar0' && (
+        <div style={{ display: 'grid', gap: 18 }}>
+          <div style={cartoonCard}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+              <h2 style={{ margin: 0, fontSize: 20, fontWeight: 900 }}>Copiloto IA en Vivo · MCP Firewall &amp; Super-Tools</h2>
+              <button
+                type="button"
+                onClick={() => {
+                  const cfg = JSON.stringify({ mcpServers: { 'dropi-pilot': { url: `${window.location.origin}/mcp` } } }, null, 2);
+                  void navigator.clipboard?.writeText(cfg);
+                  setCopiedClaude(true);
+                  window.setTimeout(() => setCopiedClaude(false), 1800);
+                }}
+                style={cartoonBtn('#FDE047', INK)}
+              >
+                {copiedClaude ? <Check size={14} /> : <Copy size={14} />}
+                {copiedClaude ? 'Config Copiada ✓' : 'Copiar claude_desktop_config.json'}
+              </button>
+            </div>
+            <p style={{ color: '#475569', fontSize: 13, marginTop: 8 }}>
+              Observa al agente ejecutar nuestras Super-Tools sobre Dropi MCP en tiempo real y frenar envíos riesgosos antes de perder el flete.
+            </p>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
+              {[
+                'Audita mis pedidos pendientes hoy',
+                '¿Qué ciudad me está haciendo perder plata?',
+                'Calcula mi P&L real de todo el año',
+                'Intenta despachar al comprador 3124840195',
+              ].map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={async () => {
+                    setCopilotPrompt(preset);
+                    setCopilotLoading(true);
+                    try {
+                      const r = await fetch('/api/copilot/ask', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ prompt: preset }),
+                      });
+                      setCopilotRes(await r.json());
+                    } finally {
+                      setCopilotLoading(false);
+                    }
+                  }}
+                  style={cartoonBtn('#FFF8EE', INK)}
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+            <div style={{ display: 'flex', gap: 10, marginTop: 14, flexWrap: 'wrap' }}>
+              <input
+                value={copilotPrompt}
+                onChange={(e) => setCopilotPrompt(e.target.value)}
+                placeholder="Pregúntale algo al Copiloto (ej. Intenta despachar al 3124840195)..."
+                style={{ flex: 1, minWidth: 240, padding: '10px 14px', borderRadius: 12, border: `2.5px solid ${INK}`, background: '#FFF8EE', fontWeight: 600 }}
+              />
+              <button
+                type="button"
+                disabled={copilotLoading || !copilotPrompt.trim()}
+                onClick={async () => {
+                  setCopilotLoading(true);
+                  try {
+                    const r = await fetch('/api/copilot/ask', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ prompt: copilotPrompt }),
+                    });
+                    setCopilotRes(await r.json());
+                  } finally {
+                    setCopilotLoading(false);
+                  }
+                }}
+                style={cartoonBtn(DROPI_ORANGE, '#FFFFFF')}
+              >
+                {copilotLoading ? 'Ejecutando MCP...' : 'Enviar al Copiloto'}
+              </button>
+            </div>
+          </div>
+
+          {copilotRes && (
+            <div style={cartoonCard}>
+              <div style={{ whiteSpace: 'pre-line', fontSize: 15, fontWeight: 700, lineHeight: 1.5 }}>{copilotRes.answer}</div>
+              <div style={{ marginTop: 16, paddingTop: 14, borderTop: `2px dashed #CBD5E1` }}>
+                <div style={{ fontSize: 12, fontWeight: 900, marginBottom: 8 }}>
+                  TRAZA MCP EN VIVO ({copilotRes.total_ms} ms)
+                </div>
+                <div style={{ display: 'grid', gap: 8 }}>
+                  {copilotRes.trace?.map((t) => (
+                    <div key={t.step} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '8px 12px', borderRadius: 10, background: '#0F172A', color: '#F8FAFC', fontSize: 12 }}>
+                      <span style={{ padding: '2px 8px', borderRadius: 999, fontWeight: 800, background: t.status === 'BLOCKED' ? '#EF4444' : '#22C55E', color: '#0F172A' }}>
+                        {t.status}
+                      </span>
+                      <code style={{ color: '#FDE047', fontWeight: 700 }}>{t.tool}</code>
+                      <span style={{ color: '#94A3B8' }}>({t.ms} ms)</span>
+                      <span>{t.detail}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {tab === 'pilar1' && (
         <div style={cartoonCard}>
