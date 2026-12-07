@@ -136,7 +136,19 @@ export default function App() {
         .catch(() => loadAll(true))
         .finally(() => setExchanging(false));
     } else {
-      loadAll(demoMode);
+      fetch('/api/health')
+        .then((r) => r.json())
+        .then((h) => {
+          if (h.connected) {
+            setConnected(true);
+            setDemoMode(false);
+            if (typeof h.read_only_lock === 'boolean') setReadOnlyLock(h.read_only_lock);
+            loadAll(false);
+          } else {
+            loadAll(true);
+          }
+        })
+        .catch(() => loadAll(true));
     }
   }, []);
 
