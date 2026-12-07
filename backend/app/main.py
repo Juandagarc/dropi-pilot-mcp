@@ -103,6 +103,7 @@ async def pkce_url(redirect_uri: str = "http://localhost:5173/") -> dict[str, st
             client_id = reg.json()["client_id"]
             _STATE["client_ids"][redirect_uri] = client_id
     verifier, challenge = generate_pkce_pair()
+    import secrets
     from urllib.parse import urlencode
     qs = urlencode({
         "response_type": "code",
@@ -111,6 +112,8 @@ async def pkce_url(redirect_uri: str = "http://localhost:5173/") -> dict[str, st
         "code_challenge": challenge,
         "code_challenge_method": "S256",
         "scope": "read:inventory read:orders read:billing read:reports",
+        "state": secrets.token_urlsafe(24),
+        "resource": DROPI_MCP_URL,
     })
     return {"authorize_url": f"{DROPI_OAUTH_AUTHORIZE}?{qs}", "code_verifier": verifier, "client_id": client_id}
 
