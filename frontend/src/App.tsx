@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BookOpen, Lock, Package, ShieldCheck, TrendingUp, Unlock } from 'lucide-react';
+import { BookOpen, Lock, Package, Rocket, ShieldCheck, TrendingUp, Unlock } from 'lucide-react';
 
 type Tab = 'pilar1' | 'pilar2' | 'pilar3' | 'pilar4' | 'pilar5';
 
@@ -16,6 +16,43 @@ interface PreDispatchItem {
   recommendation: string;
 }
 
+const INK = '#0F172A';
+const DROPI_ORANGE = '#FF6B00';
+
+const cartoonCard: React.CSSProperties = {
+  background: '#FFFFFF',
+  border: `3px solid ${INK}`,
+  borderRadius: 20,
+  padding: 22,
+  boxShadow: `6px 6px 0px ${INK}`,
+};
+
+const cartoonBtn = (bg: string, color = '#FFFFFF'): React.CSSProperties => ({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 7,
+  padding: '10px 16px',
+  borderRadius: 14,
+  border: `2.5px solid ${INK}`,
+  background: bg,
+  color,
+  fontWeight: 800,
+  fontSize: 13,
+  cursor: 'pointer',
+  boxShadow: `3px 3px 0px ${INK}`,
+});
+
+const pill = (sem: string): React.CSSProperties => ({
+  display: 'inline-block',
+  padding: '4px 11px',
+  borderRadius: 999,
+  border: `2px solid ${INK}`,
+  fontSize: 12,
+  fontWeight: 800,
+  background: sem === 'RED' ? '#FECACA' : sem === 'YELLOW' ? '#FDE68A' : '#BBF7D0',
+  color: INK,
+});
+
 export default function App() {
   const [tab, setTab] = useState<Tab>('pilar2');
   const [readOnlyLock, setReadOnlyLock] = useState(true);
@@ -27,22 +64,15 @@ export default function App() {
   const [phoneInput, setPhoneInput] = useState('3124840195');
   const [phoneResult, setPhoneResult] = useState<any>(null);
   const [pnl, setPnl] = useState<any>(null);
-  const [adSpend, setAdSpend] = useState('2850000');
-  const [fromDate, setFromDate] = useState('2026-11-01');
-  const [untilDate, setUntilDate] = useState('2026-12-07');
   const [stock, setStock] = useState<any[]>([]);
-  const [comboQty, setComboQty] = useState(3);
-  const [comboPrice, setComboPrice] = useState(279900);
-  const [comboCost, setComboCost] = useState(108000);
   const [swaggerTool, setSwaggerTool] = useState('list_orders');
   const [swaggerArgs, setSwaggerArgs] = useState('{\n  "from": "2026-12-01",\n  "until": "2026-12-07",\n  "start": 0,\n  "result_number": 20\n}');
-  const [swaggerOut, setSwaggerOut] = useState<string>('');
+  const [swaggerOut, setSwaggerOut] = useState('');
 
   const loadAll = (isDemo: boolean) => {
     const q = `demo=${isDemo}`;
     fetch(`/api/pilar2/pre-dispatch?${q}`).then((r) => r.json()).then((d) => setPreDispatch(d.items || [])).catch(() => {});
-    fetch(`/api/pilar3/pnl?${q}&from_date=${fromDate}&until_date=${untilDate}&ad_spend=${Number(adSpend) || 0}`)
-      .then((r) => r.json()).then((d) => setPnl(d.pnl || null)).catch(() => {});
+    fetch(`/api/pilar3/pnl?${q}`).then((r) => r.json()).then((d) => setPnl(d.pnl || null)).catch(() => {});
     fetch(`/api/pilar4/stock-combos?${q}`).then((r) => r.json()).then((d) => setStock(d.items || [])).catch(() => {});
   };
 
@@ -115,147 +145,158 @@ export default function App() {
     setPhoneResult(await res.json());
   };
 
-  const card: React.CSSProperties = { background: '#111827', border: '1px solid #1f2937', borderRadius: 14, padding: 20 };
-  const pill = (sem: string): React.CSSProperties => ({
-    padding: '3px 10px',
-    borderRadius: 999,
-    fontSize: 12,
-    fontWeight: 700,
-    background: sem === 'RED' ? '#7f1d1d' : sem === 'YELLOW' ? '#78350f' : '#14532d',
-    color: sem === 'RED' ? '#fca5a5' : sem === 'YELLOW' ? '#fde68a' : '#86efac',
-  });
-
   return (
-    <div style={{ maxWidth: 1180, margin: '0 auto', padding: '24px 18px 60px' }}>
-      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 14, marginBottom: 22 }}>
-        <div>
-          <h1 style={{ margin: 0, fontSize: 24, fontWeight: 800 }}>DropiPilot MCP</h1>
-          <p style={{ margin: '4px 0 0', fontSize: 13, color: '#94a3b8' }}>
-            Copiloto Operativo, Antifraude y Financiero Open-Source para Dropi MCP (Hackatón 2026)
-          </p>
+    <div style={{ maxWidth: 1180, margin: '0 auto', padding: '24px 18px 64px' }}>
+      {/* Cartoon Dropi Header */}
+      <header style={{
+        background: DROPI_ORANGE,
+        border: `3px solid ${INK}`,
+        borderRadius: 24,
+        padding: '20px 24px',
+        boxShadow: `7px 7px 0px ${INK}`,
+        display: 'flex',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        flexWrap: 'wrap',
+        gap: 16,
+        marginBottom: 24,
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+          <div style={{
+            width: 52, height: 52, borderRadius: 16, background: '#FFFFFF',
+            border: `3px solid ${INK}`, boxShadow: `3px 3px 0px ${INK}`,
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+          }}>
+            <Rocket size={28} color={DROPI_ORANGE} strokeWidth={2.6} />
+          </div>
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <h1 style={{ margin: 0, fontSize: 26, fontWeight: 900, color: '#FFFFFF', textShadow: `2px 2px 0px ${INK}` }}>
+                DropiPilot MCP
+              </h1>
+              <span style={{ background: '#FDE047', color: INK, border: `2px solid ${INK}`, borderRadius: 999, padding: '2px 10px', fontSize: 11, fontWeight: 900 }}>
+                HACKATÓN 2026
+              </span>
+            </div>
+            <p style={{ margin: '4px 0 0', fontSize: 13, fontWeight: 700, color: '#FFF7ED' }}>
+              Copiloto Operativo, Antifraude y Financiero Open-Source para Dropi
+            </p>
+          </div>
         </div>
+
         <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            onClick={loginWithDropi}
-            style={{ padding: '8px 14px', borderRadius: 10, border: 'none', background: connected ? '#16a34a' : '#f97316', color: '#fff', fontWeight: 700, cursor: 'pointer', fontSize: 12 }}
-          >
-            {connected ? 'Dropi MCP Conectado ✓' : 'Iniciar sesión con Dropi MCP'}
+          <button type="button" onClick={loginWithDropi} style={cartoonBtn(connected ? '#22C55E' : '#FFFFFF', INK)}>
+            {connected ? 'Dropi Conectado ✓' : 'Conectar con Dropi MCP'}
           </button>
-          <button
-            type="button"
-            onClick={() => setDemoMode(!demoMode)}
-            style={{ padding: '8px 14px', borderRadius: 10, border: '1px solid #334155', background: demoMode ? '#1d4ed8' : '#1e293b', color: '#fff', fontWeight: 600, cursor: 'pointer', fontSize: 12 }}
-          >
-            {demoMode ? 'Modo Demo Activo' : 'Modo Cuenta Real'}
+          <button type="button" onClick={() => setDemoMode(!demoMode)} style={cartoonBtn(demoMode ? '#38BDF8' : '#E2E8F0', INK)}>
+            {demoMode ? 'Modo Demo' : 'Cuenta Real'}
           </button>
-          <button
-            type="button"
-            onClick={toggleLock}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 14px', borderRadius: 10, border: '1px solid #334155', background: readOnlyLock ? '#065f46' : '#991b1b', color: '#fff', fontWeight: 700, cursor: 'pointer', fontSize: 12 }}
-          >
-            {readOnlyLock ? <Lock size={14} /> : <Unlock size={14} />}
-            {readOnlyLock ? 'Read-Only Lock: ON (create_order bloqueado)' : 'Read-Only Lock: OFF'}
+          <button type="button" onClick={toggleLock} style={cartoonBtn(readOnlyLock ? '#4ADE80' : '#FCA5A5', INK)}>
+            {readOnlyLock ? <Lock size={15} /> : <Unlock size={15} />}
+            {readOnlyLock ? 'Read-Only: ON' : 'Read-Only: OFF'}
           </button>
         </div>
       </header>
 
-      <nav style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 20 }}>
+      {/* Cartoon Pill Tabs */}
+      <nav style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 22 }}>
         {[
           ['pilar1', '1. Seguridad & OAuth2', ShieldCheck],
           ['pilar2', '2. Semáforo Pre-Despacho', ShieldCheck],
-          ['pilar3', '3. P&L Real Post-Devolución', TrendingUp],
+          ['pilar3', '3. P&L Real', TrendingUp],
           ['pilar4', '4. Stock & Combos', Package],
-          ['pilar5', '5. Swagger & Guías', BookOpen],
-        ].map(([id, label, Icon]: any) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => setTab(id)}
-            style={{
-              display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 14px', borderRadius: 10,
-              border: '1px solid #1f2937', cursor: 'pointer', fontSize: 13, fontWeight: 600,
-              background: tab === id ? '#2563eb' : '#111827', color: tab === id ? '#fff' : '#cbd5e1',
-            }}
-          >
-            <Icon size={15} /> {label}
-          </button>
-        ))}
+          ['pilar5', '5. Swagger Live', BookOpen],
+        ].map(([id, label, Icon]: any) => {
+          const active = tab === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setTab(id)}
+              style={{
+                ...cartoonBtn(active ? '#FDE047' : '#FFFFFF', INK),
+                transform: active ? 'translate(-1px, -1px)' : 'none',
+              }}
+            >
+              <Icon size={16} strokeWidth={2.5} /> {label}
+            </button>
+          );
+        })}
       </nav>
 
       {tab === 'pilar1' && (
-        <div style={card}>
-          <h2 style={{ marginTop: 0 }}>Pilar 1 · Conexión Segura OAuth2 PKCE + Escudo `create_order`</h2>
-          <p style={{ color: '#94a3b8', fontSize: 14 }}>
-            Conecta tu cuenta oficial de <code>https://mcp.dropi.co/mcp</code>. El interruptor <strong>Read-Only Lock</strong> impide crear envíos reales accidentalmente.
+        <div style={cartoonCard}>
+          <h2 style={{ marginTop: 0, fontSize: 20, fontWeight: 900 }}>Pilar 1 · Conexión Segura OAuth2 PKCE + Escudo `create_order`</h2>
+          <p style={{ color: '#475569', fontSize: 14 }}>
+            Conecta tu cuenta oficial de <code>https://mcp.dropi.co/mcp</code>. El interruptor <strong>Read-Only</strong> bloquea la creación accidental de envíos reales.
           </p>
           <div style={{ marginTop: 14 }}>
-            <button type="button" onClick={loginWithDropi} style={{ padding: '10px 18px', borderRadius: 8, border: 'none', background: '#f97316', color: '#fff', fontWeight: 700, cursor: 'pointer', marginRight: 10 }}>
+            <button type="button" onClick={loginWithDropi} style={cartoonBtn(DROPI_ORANGE, '#FFFFFF')}>
               {connected ? 'Dropi MCP Conectado ✓' : 'Iniciar sesión con Dropi (OAuth2 PKCE)'}
             </button>
           </div>
-          <div style={{ display: 'flex', gap: 10, marginTop: 14, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: 10, marginTop: 16, flexWrap: 'wrap' }}>
             <input
               type="password"
               value={token}
               onChange={(e) => setToken(e.target.value)}
-              placeholder="Pega tu Bearer Token OAuth2 de Dropi MCP..."
-              style={{ flex: 1, minWidth: 260, padding: '10px 12px', borderRadius: 8, border: '1px solid #334155', background: '#0b1120', color: '#fff' }}
+              placeholder="O pega tu Bearer Token OAuth2..."
+              style={{ flex: 1, minWidth: 260, padding: '10px 14px', borderRadius: 12, border: `2.5px solid ${INK}`, background: '#FFF8EE', fontWeight: 600 }}
             />
-            <button type="button" onClick={connectToken} style={{ padding: '10px 18px', borderRadius: 8, border: 'none', background: '#2563eb', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>
-              {connected ? 'Conectado ✓' : 'Conectar en Vivo'}
+            <button type="button" onClick={connectToken} style={cartoonBtn('#38BDF8', INK)}>
+              {connected ? 'Conectado ✓' : 'Conectar Token'}
             </button>
           </div>
         </div>
       )}
 
       {tab === 'pilar2' && (
-        <div style={{ display: 'grid', gap: 16 }}>
-          <div style={card}>
-            <h2 style={{ marginTop: 0 }}>Pilar 2 · Semáforo Pre-Despacho (Anti-Devoluciones)</h2>
-            <p style={{ color: '#94a3b8', fontSize: 13 }}>
+        <div style={{ display: 'grid', gap: 18 }}>
+          <div style={cartoonCard}>
+            <h2 style={{ marginTop: 0, fontSize: 20, fontWeight: 900 }}>Pilar 2 · Semáforo Pre-Despacho (Anti-Devoluciones)</h2>
+            <p style={{ color: '#475569', fontSize: 13 }}>
               Cruza en vivo <code>get_customer_fingerprint_profile</code> + tasa histórica por ciudad/transportadora antes de generar guía.
             </p>
             <div style={{ display: 'flex', gap: 10, marginTop: 12, flexWrap: 'wrap' }}>
               <input
                 value={phoneInput}
                 onChange={(e) => setPhoneInput(e.target.value)}
-                placeholder="Celular del comprador (ej. 3124840195)"
-                style={{ padding: '9px 12px', borderRadius: 8, border: '1px solid #334155', background: '#0b1120', color: '#fff', width: 240 }}
+                placeholder="Celular (ej. 3124840195)"
+                style={{ padding: '10px 14px', borderRadius: 12, border: `2.5px solid ${INK}`, background: '#FFF8EE', width: 240, fontWeight: 700 }}
               />
-              <button type="button" onClick={checkPhone} style={{ padding: '9px 16px', borderRadius: 8, border: 'none', background: '#16a34a', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>
+              <button type="button" onClick={checkPhone} style={cartoonBtn('#4ADE80', INK)}>
                 Consultar Huella
               </button>
             </div>
             {phoneResult && (
-              <div style={{ marginTop: 14, padding: 12, borderRadius: 10, background: '#0b1120', border: '1px solid #1f2937', fontSize: 13 }}>
+              <div style={{ marginTop: 14, padding: 14, borderRadius: 14, background: '#FFF8EE', border: `2.5px solid ${INK}`, fontSize: 13, fontWeight: 600 }}>
                 <span style={pill(phoneResult.semaphore)}>{phoneResult.semaphore}</span>{' '}
                 <strong>{phoneResult.phone}</strong> — {phoneResult.recommendation}
               </div>
             )}
           </div>
 
-          <div style={card}>
-            <h3 style={{ marginTop: 0 }}>Órdenes recientes evaluadas</h3>
+          <div style={cartoonCard}>
+            <h3 style={{ marginTop: 0, fontWeight: 900 }}>Órdenes recientes evaluadas</h3>
             <div style={{ overflowX: 'auto' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                 <thead>
-                  <tr style={{ borderBottom: '1px solid #1f2937', color: '#94a3b8', textAlign: 'left' }}>
-                    <th style={{ padding: 8 }}>Pedido</th>
-                    <th style={{ padding: 8 }}>Ciudad · Transp.</th>
-                    <th style={{ padding: 8 }}>Huella Dropi</th>
-                    <th style={{ padding: 8 }}>Semáforo</th>
-                    <th style={{ padding: 8 }}>Acción Recomendada</th>
+                  <tr style={{ borderBottom: `2.5px solid ${INK}`, textAlign: 'left' }}>
+                    <th style={{ padding: 10 }}>Pedido</th>
+                    <th style={{ padding: 10 }}>Ciudad · Transp.</th>
+                    <th style={{ padding: 10 }}>Huella Dropi</th>
+                    <th style={{ padding: 10 }}>Semáforo</th>
+                    <th style={{ padding: 10 }}>Acción Recomendada</th>
                   </tr>
                 </thead>
                 <tbody>
                   {preDispatch.map((it) => (
-                    <tr key={it.order_id} style={{ borderBottom: '1px solid #1f2937' }}>
-                      <td style={{ padding: 8, fontWeight: 700 }}>#{it.order_id} ({it.status})</td>
-                      <td style={{ padding: 8 }}>{it.city} · {it.carrier}</td>
-                      <td style={{ padding: 8 }}>Entrega {it.fingerprint.delivery_probability}% / Dev {it.fingerprint.return_probability}%</td>
-                      <td style={{ padding: 8 }}><span style={pill(it.semaphore)}>{it.semaphore}</span></td>
-                      <td style={{ padding: 8, color: '#cbd5e1' }}>{it.recommendation}</td>
+                    <tr key={it.order_id} style={{ borderBottom: '1.5px solid #E2E8F0' }}>
+                      <td style={{ padding: 10, fontWeight: 800 }}>#{it.order_id} ({it.status})</td>
+                      <td style={{ padding: 10 }}>{it.city} · {it.carrier}</td>
+                      <td style={{ padding: 10 }}>Entrega {it.fingerprint.delivery_probability}% / Dev {it.fingerprint.return_probability}%</td>
+                      <td style={{ padding: 10 }}><span style={pill(it.semaphore)}>{it.semaphore}</span></td>
+                      <td style={{ padding: 10 }}>{it.recommendation}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -266,50 +307,45 @@ export default function App() {
       )}
 
       {tab === 'pilar3' && pnl && (
-        <div style={card}>
-          <h2 style={{ marginTop: 0 }}>Pilar 3 · P&L Real Post-Devolución ({pnl.period})</h2>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12, marginTop: 14 }}>
-            <div style={{ padding: 14, borderRadius: 10, background: '#0b1120' }}>
-              <div style={{ fontSize: 12, color: '#94a3b8' }}>Efectividad Real</div>
-              <div style={{ fontSize: 22, fontWeight: 800, color: '#4ade80' }}>{pnl.effectiveness_pct}%</div>
-            </div>
-            <div style={{ padding: 14, borderRadius: 10, background: '#0b1120' }}>
-              <div style={{ fontSize: 12, color: '#94a3b8' }}>Utilidad Neta Real</div>
-              <div style={{ fontSize: 22, fontWeight: 800, color: '#60a5fa' }}>${pnl.net_profit_cop.toLocaleString()} COP</div>
-            </div>
-            <div style={{ padding: 14, borderRadius: 10, background: '#0b1120' }}>
-              <div style={{ fontSize: 12, color: '#94a3b8' }}>ROAS en Meta Ads</div>
-              <div style={{ fontSize: 22, fontWeight: 800 }}>{pnl.roas_ads}x</div>
-            </div>
-            <div style={{ padding: 14, borderRadius: 10, background: '#0b1120' }}>
-              <div style={{ fontSize: 12, color: '#94a3b8' }}>Margen Neto Real</div>
-              <div style={{ fontSize: 22, fontWeight: 800 }}>{pnl.real_net_margin_pct}%</div>
-            </div>
+        <div style={cartoonCard}>
+          <h2 style={{ marginTop: 0, fontSize: 20, fontWeight: 900 }}>Pilar 3 · P&L Real Post-Devolución ({pnl.period})</h2>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 14, marginTop: 14 }}>
+            {[
+              ['Efectividad Real', `${pnl.effectiveness_pct}%`, '#BBF7D0'],
+              ['Utilidad Neta Real', `$${pnl.net_profit_cop.toLocaleString()} COP`, '#BAE6FD'],
+              ['ROAS en Meta Ads', `${pnl.roas_ads}x`, '#FDE68A'],
+              ['Margen Neto Real', `${pnl.real_net_margin_pct}%`, '#E9D5FF'],
+            ].map(([lbl, val, bg]) => (
+              <div key={String(lbl)} style={{ padding: 16, borderRadius: 16, background: String(bg), border: `2.5px solid ${INK}`, boxShadow: `4px 4px 0px ${INK}` }}>
+                <div style={{ fontSize: 12, fontWeight: 800 }}>{lbl}</div>
+                <div style={{ fontSize: 24, fontWeight: 900, marginTop: 4 }}>{val}</div>
+              </div>
+            ))}
           </div>
         </div>
       )}
 
       {tab === 'pilar4' && (
-        <div style={card}>
-          <h2 style={{ marginTop: 0 }}>Pilar 4 · Radar de Stock y Combos Rentables</h2>
+        <div style={cartoonCard}>
+          <h2 style={{ marginTop: 0, fontSize: 20, fontWeight: 900 }}>Pilar 4 · Radar de Stock y Combos Rentables</h2>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
             <thead>
-              <tr style={{ borderBottom: '1px solid #1f2937', color: '#94a3b8', textAlign: 'left' }}>
-                <th style={{ padding: 8 }}>Producto</th>
-                <th style={{ padding: 8 }}>Stock</th>
-                <th style={{ padding: 8 }}>Velocidad/día</th>
-                <th style={{ padding: 8 }}>Días restantes</th>
-                <th style={{ padding: 8 }}>Estado</th>
+              <tr style={{ borderBottom: `2.5px solid ${INK}`, textAlign: 'left' }}>
+                <th style={{ padding: 10 }}>Producto</th>
+                <th style={{ padding: 10 }}>Stock</th>
+                <th style={{ padding: 10 }}>Velocidad/día</th>
+                <th style={{ padding: 10 }}>Días restantes</th>
+                <th style={{ padding: 10 }}>Estado</th>
               </tr>
             </thead>
             <tbody>
               {stock.map((s) => (
-                <tr key={s.id} style={{ borderBottom: '1px solid #1f2937' }}>
-                  <td style={{ padding: 8, fontWeight: 700 }}>{s.name}</td>
-                  <td style={{ padding: 8 }}>{s.stock}</td>
-                  <td style={{ padding: 8 }}>{s.daily_velocity}</td>
-                  <td style={{ padding: 8 }}>{s.days_left} días</td>
-                  <td style={{ padding: 8 }}><span style={pill(s.status === 'CRITICAL' ? 'RED' : s.status === 'LOW_STOCK' ? 'YELLOW' : 'GREEN')}>{s.status}</span></td>
+                <tr key={s.id} style={{ borderBottom: '1.5px solid #E2E8F0' }}>
+                  <td style={{ padding: 10, fontWeight: 800 }}>{s.name}</td>
+                  <td style={{ padding: 10 }}>{s.stock}</td>
+                  <td style={{ padding: 10 }}>{s.daily_velocity}</td>
+                  <td style={{ padding: 10 }}>{s.days_left} días</td>
+                  <td style={{ padding: 10 }}><span style={pill(s.status === 'CRITICAL' ? 'RED' : s.status === 'LOW_STOCK' ? 'YELLOW' : 'GREEN')}>{s.status}</span></td>
                 </tr>
               ))}
             </tbody>
@@ -318,16 +354,16 @@ export default function App() {
       )}
 
       {tab === 'pilar5' && (
-        <div style={card}>
-          <h2 style={{ marginTop: 0 }}>Pilar 5 · Dev Hub Swagger Live & Guías Interactivas</h2>
-          <p style={{ color: '#94a3b8', fontSize: 13 }}>
-            Endpoint oficial: <code>https://mcp.dropi.co/mcp</code> · Protocolo: <code>MCP Streamable HTTP (2025-03-26)</code> · 11 herramientas + 4 recursos <code>dropi://</code> + prompt <code>analyze_sales</code>.
+        <div style={cartoonCard}>
+          <h2 style={{ marginTop: 0, fontSize: 20, fontWeight: 900 }}>Pilar 5 · Dev Hub Swagger Live & Guías Interactivas</h2>
+          <p style={{ color: '#475569', fontSize: 13 }}>
+            Endpoint oficial: <code>https://mcp.dropi.co/mcp</code> · Protocolo: <code>MCP Streamable HTTP (2025-03-26)</code>
           </p>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 12 }}>
             <select
               value={swaggerTool}
               onChange={(e) => setSwaggerTool(e.target.value)}
-              style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid #334155', background: '#0b1120', color: '#fff', fontWeight: 600 }}
+              style={{ padding: '10px 14px', borderRadius: 12, border: `2.5px solid ${INK}`, background: '#FFF8EE', fontWeight: 800 }}
             >
               {['list_orders', 'get_order', 'get_customer_fingerprint_profile', 'quote_shipping', 'search_cities', 'list_products', 'list_carriers', 'list_departments', 'list_statuses', 'list_categories', 'create_order'].map((t) => (
                 <option key={t} value={t}>{t}</option>
@@ -348,7 +384,7 @@ export default function App() {
                   setSwaggerOut(String(err));
                 }
               }}
-              style={{ padding: '8px 16px', borderRadius: 8, border: 'none', background: '#2563eb', color: '#fff', fontWeight: 700, cursor: 'pointer' }}
+              style={cartoonBtn(DROPI_ORANGE, '#FFFFFF')}
             >
               Ejecutar en Vivo
             </button>
@@ -357,10 +393,10 @@ export default function App() {
             value={swaggerArgs}
             onChange={(e) => setSwaggerArgs(e.target.value)}
             rows={5}
-            style={{ width: '100%', marginTop: 10, background: '#020617', padding: 12, borderRadius: 10, border: '1px solid #1f2937', color: '#e2e8f0', fontFamily: 'monospace', fontSize: 12 }}
+            style={{ width: '100%', marginTop: 12, background: '#0F172A', padding: 14, borderRadius: 14, border: `2.5px solid ${INK}`, color: '#F8FAFC', fontFamily: 'monospace', fontSize: 12 }}
           />
           {swaggerOut && (
-            <pre style={{ marginTop: 10, background: '#020617', padding: 14, borderRadius: 10, overflowX: 'auto', fontSize: 12, color: '#86efac', maxHeight: 280 }}>
+            <pre style={{ marginTop: 12, background: '#0F172A', padding: 14, borderRadius: 14, border: `2.5px solid ${INK}`, overflowX: 'auto', fontSize: 12, color: '#86EFAC', maxHeight: 280 }}>
               {swaggerOut}
             </pre>
           )}
