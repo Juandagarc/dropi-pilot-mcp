@@ -30,10 +30,39 @@ export default function App() {
   const [stock, setStock] = useState<any[]>([]);
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    const verifier = sessionStorage.getItem('dropi_pkce_verifier');
+    if (code && verifier) {
+      sessionStorage.removeItem('dropi_pkce_verifier');
+      window.history.replaceState({}, '', window.location.pathname);
+      fetch('/api/auth/exchange', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code, code_verifier: verifier, redirect_uri: `${window.location.origin}/` }),
+      })
+        .then((r) => {
+          if (r.ok) {
+            setConnected(true);
+            setDemoMode(false);
+          }
+        })
+        .catch(() => {});
+    }
     fetch('/api/pilar2/pre-dispatch?demo=true').then((r) => r.json()).then((d) => setPreDispatch(d.items || [])).catch(() => {});
     fetch('/api/pilar3/pnl?demo=true').then((r) => r.json()).then((d) => setPnl(d.pnl || null)).catch(() => {});
     fetch('/api/pilar4/stock-combos').then((r) => r.json()).then((d) => setStock(d.items || [])).catch(() => {});
   }, []);
+
+  const loginWithDropi = async () => {
+    const redirectUri = `${window.location.origin}/`;
+    const res = await fetch(`/api/auth/pkce-url?redirect_uri=${encodeURIComponent(redirectUri)}`);
+    const data = await res.json();
+    if (data.code_verifier && data.authorize_url) {
+      sessionStorage.setItem('dropi_pkce_verifier', data.code_verifier);
+      window.location.href = data.authorize_url;
+    }
+  };
 
   const toggleLock = async () => {
     const next = !readOnlyLock;
@@ -88,6 +117,13 @@ export default function App() {
         <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
           <button
             type="button"
+            onClick={loginWithDropi}
+            style={{ padding: '8px 14px', borderRadius: 10, border: 'none', background: connected ? '#16a34a' : '#f97316', color: '#fff', fontWeight: 700, cursor: 'pointer', fontSize: 12 }}
+          >
+            {connected ? 'Dropi MCP Conectado ✓' : 'Iniciar sesión con Dropi MCP'}
+          </button>
+          <button
+            type="button"
             onClick={() => setDemoMode(!demoMode)}
             style={{ padding: '8px 14px', borderRadius: 10, border: '1px solid #334155', background: demoMode ? '#1d4ed8' : '#1e293b', color: '#fff', fontWeight: 600, cursor: 'pointer', fontSize: 12 }}
           >
@@ -133,6 +169,11 @@ export default function App() {
           <p style={{ color: '#94a3b8', fontSize: 14 }}>
             Conecta tu cuenta oficial de <code>https://mcp.dropi.co/mcp</code>. El interruptor <strong>Read-Only Lock</strong> impide crear envíos reales accidentalmente.
           </p>
+          <div style={{ marginTop: 14 }}>
+            <button type="button" onClick={loginWithDropi} style={{ padding: '10px 18px', borderRadius: 8, border: 'none', background: '#f97316', color: '#fff', fontWeight: 700, cursor: 'pointer', marginRight: 10 }}>
+              {connected ? 'Dropi MCP Conectado ✓' : 'Iniciar sesión con Dropi (OAuth2 PKCE)'}
+            </button>
+          </div>
           <div style={{ display: 'flex', gap: 10, marginTop: 14, flexWrap: 'wrap' }}>
             <input
               type="password"

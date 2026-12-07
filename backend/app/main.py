@@ -13,11 +13,13 @@ from app.demo_data import DEMO_PNL, DEMO_PRE_DISPATCH, DEMO_STOCK_COMBOS
 from app.mcp_client import (
     DROPI_MCP_URL,
     DROPI_OAUTH_AUTHORIZE,
+    DROPI_OAUTH_TOKEN,
     DropiMcpClient,
     STATIC_RESOURCES,
     generate_pkce_pair,
     parse_toon_kv,
 )
+import httpx
 
 app = FastAPI(
     title="DropiPilot MCP",
@@ -43,6 +45,13 @@ _STATE: dict[str, Any] = {
 
 class TokenIn(BaseModel):
     access_token: str
+
+
+class OAuthExchangeIn(BaseModel):
+    code: str
+    code_verifier: str
+    redirect_uri: str
+    client_id: str = "dropi-pilot-mcp"
 
 
 class ReadOnlyIn(BaseModel):
@@ -83,6 +92,32 @@ async def pkce_url(redirect_uri: str = "http://localhost:5173/callback", client_
         f"&code_challenge={challenge}&code_challenge_method=S256"
     )
     return {"authorize_url": url, "code_verifier": verifier}
+
+
+@app.post("/api/auth/exchange")
+async def exchange_code(body: OAuthExchangeIn) -> dict[str, Any]:
+    async with httpx.AsyncClient(timeout=20.0) as http:
+        resp = await http.post(
+            DROPI_OAUTH_TOKEN,
+            data={
+                "grant_type": "authorization_code",
+                "code": body.code,
+                "redirect_uri": body.redirect_uri,
+                "client_id": body.client_id,
+                "code_verifier": body.code_verifier,
+            },
+        )
+        if resp.status_code >= 400:
+            raise HTTPException(resp.status_code, f"Error OAuth Dropi: {resp.text}")
+        data = resp.json()
+    tok = data.get("access_token")
+    if not tok:
+        raise HTTPException(400, "Dropi no devolvió access_token")
+    client = DropiMcpClient(access_token=tok, read_only_lock=_STATE["read_only_lock"])
+    info = await client.initialize()
+    _STATE["access_token"] = tok
+    _STATE["client"] = client
+    return {"connected": True, "serverInfo": info.get("serverInfo", {})}
 
 
 @app.post("/api/auth/token")
