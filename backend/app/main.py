@@ -1,6 +1,7 @@
 """DropiPilot MCP — FastAPI Backend."""
 from __future__ import annotations
 
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,7 @@ from app.mcp_client import (
     DropiMcpClient,
     STATIC_RESOURCES,
     generate_pkce_pair,
+    parse_toon_items,
     parse_toon_kv,
 )
 import httpx
@@ -165,9 +167,53 @@ async def toggle_read_only(body: ReadOnlyIn) -> dict[str, bool]:
 
 @app.get("/api/pilar2/pre-dispatch")
 async def get_pre_dispatch(demo: bool = True) -> dict[str, Any]:
-    if demo or not _STATE["access_token"]:
+    client: DropiMcpClient = _STATE["client"]
+    if demo or not client.access_token:
         return {"mode": "demo", "items": DEMO_PRE_DISPATCH}
-    return {"mode": "live", "items": DEMO_PRE_DISPATCH}
+
+    until = date.today().isoformat()
+    frm = (date.today() - timedelta(days=14)).isoformat()
+    res = await client.call_tool("list_orders", {"from": frm, "until": until, "start": 0, "result_number": 50})
+    orders = parse_toon_items(res["raw"])
+
+    # Prioritize PENDIENTE first, then others, up to 10
+    pend = [o for o in orders if "PENDIENTE" in o.get("status", "").upper()]
+    others = [o for o in orders if "PENDIENTE" not in o.get("status", "").upper()]
+    selected = (pend + others)[:10]
+
+    items = []
+    for o in selected:
+        phone = o.get("customer_phone", "")
+        fp: dict[str, Any] = {"buyer_type": "Sin Registro", "risk_label": "Sin Registro", "delivery_probability": 0.0, "return_probability": 0.0}
+        if phone:
+            try:
+                fp_res = await client.call_tool("get_customer_fingerprint_profile", {"phone": phone})
+                parsed = parse_toon_kv(fp_res["raw"])
+                if parsed:
+                    fp = parsed
+            except Exception:
+                pass
+        ret = float(fp.get("return_probability", 0) or 0)
+        if ret >= 50:
+            sem, rec = "RED", f"Pedir anticipo o confirmar por WhatsApp ({ret:.1f}% devolución)."
+        elif ret >= 20:
+            sem, rec = "YELLOW", f"Confirmar dirección exacta ({ret:.1f}% devolución)."
+        else:
+            sem, rec = "GREEN", "Despacho directo COD."
+        masked = f"{phone[:3]}***{phone[-4:]}" if len(phone) >= 7 else phone
+        items.append({
+            "order_id": o.get("order_id", ""),
+            "status": o.get("status", ""),
+            "city": o.get("city", ""),
+            "carrier": o.get("shipping_company", ""),
+            "phone_masked": masked,
+            "total": float(o.get("total", 0) or 0),
+            "fingerprint": fp,
+            "city_delivery_rate": 85.0,
+            "semaphore": sem,
+            "recommendation": rec,
+        })
+    return {"mode": "live", "items": items}
 
 
 @app.post("/api/pilar2/check-phone")
@@ -195,13 +241,100 @@ async def check_phone_live(body: PreDispatchCheckIn) -> dict[str, Any]:
 
 
 @app.get("/api/pilar3/pnl")
-async def get_pnl(demo: bool = True) -> dict[str, Any]:
-    return {"mode": "demo" if (demo or not _STATE["access_token"]) else "live", "pnl": DEMO_PNL}
+async def get_pnl(
+    demo: bool = True,
+    from_date: str | None = None,
+    until_date: str | None = None,
+    ad_spend: float = 0.0,
+) -> dict[str, Any]:
+    client: DropiMcpClient = _STATE["client"]
+    if demo or not client.access_token:
+        return {"mode": "demo", "pnl": DEMO_PNL}
+
+    until = until_date or date.today().isoformat()
+    frm = from_date or date.today().replace(day=1).isoformat()
+    all_orders: list[dict[str, str]] = []
+    start = 0
+    while start < 500:
+        res = await client.call_tool("list_orders", {"from": frm, "until": until, "start": start, "result_number": 100})
+        batch = parse_toon_items(res["raw"])
+        all_orders.extend(batch)
+        if len(batch) < 100:
+            break
+        start += 100
+
+    ent = [o for o in all_orders if o.get("status", "").upper() == "ENTREGADO"]
+    dev = [o for o in all_orders if o.get("status", "").upper() == "DEVOLUCION EXITOSA"]
+    fin = len(ent) + len(dev)
+    ef = round((len(ent) / fin * 100), 1) if fin else 0.0
+    dr = round((len(dev) / fin * 100), 1) if fin else 0.0
+    gross = sum(float(o.get("total", 0) or 0) for o in ent)
+    est_cogs = round(gross * 0.36)
+    est_ship = len(ent) * 18000
+    est_ret_ship = len(dev) * 19000
+    net = gross - est_cogs - est_ship - est_ret_ship - ad_spend
+    roas = round((gross / ad_spend), 2) if ad_spend > 0 else 0.0
+    margin = round((net / gross * 100), 1) if gross > 0 else 0.0
+
+    city_map: dict[str, dict[str, Any]] = {}
+    for o in ent + dev:
+        c = o.get("city", "OTRA") or "OTRA"
+        if c not in city_map:
+            city_map[c] = {"city": c, "delivered": 0, "returned": 0, "carrier": o.get("shipping_company", ""), "net_cop": 0.0}
+        if o.get("status", "").upper() == "ENTREGADO":
+            city_map[c]["delivered"] += 1
+            city_map[c]["net_cop"] += float(o.get("total", 0) or 0) * 0.45
+        else:
+            city_map[c]["returned"] += 1
+            city_map[c]["net_cop"] -= 19000
+
+    top_cities = sorted(city_map.values(), key=lambda x: x["delivered"] + x["returned"], reverse=True)[:5]
+    return {
+        "mode": "live",
+        "pnl": {
+            "period": f"{frm} → {until}",
+            "orders_total": len(all_orders),
+            "delivered": len(ent),
+            "returned": len(dev),
+            "in_process": len(all_orders) - fin,
+            "effectiveness_pct": ef,
+            "return_pct": dr,
+            "gross_revenue_cop": gross,
+            "cogs_cop": est_cogs,
+            "shipping_cop": est_ship,
+            "return_shipping_cop": est_ret_ship,
+            "ad_spend_cop": ad_spend,
+            "net_profit_cop": net,
+            "roas_ads": roas,
+            "real_net_margin_pct": margin,
+            "top_cities": top_cities,
+        },
+    }
 
 
 @app.get("/api/pilar4/stock-combos")
-async def get_stock_combos() -> dict[str, Any]:
-    return {"items": DEMO_STOCK_COMBOS}
+async def get_stock_combos(demo: bool = True) -> dict[str, Any]:
+    client: DropiMcpClient = _STATE["client"]
+    if demo or not client.access_token:
+        return {"mode": "demo", "items": DEMO_STOCK_COMBOS}
+
+    res = await client.call_tool("list_products", {"limit": 20})
+    prods = parse_toon_items(res["raw"])
+    items = []
+    for p in prods[:15]:
+        stk = int(float(p.get("stock", 0) or 0))
+        st = "CRITICAL" if stk <= 8 else ("LOW_STOCK" if stk <= 20 else "OK")
+        items.append({
+            "id": p.get("id", ""),
+            "name": p.get("name", p.get("title", "Producto")),
+            "stock": stk,
+            "daily_velocity": 2.0,
+            "days_left": round(stk / 2.0, 1),
+            "sale_price": float(p.get("sale_price", 0) or 0),
+            "cost": float(p.get("sale_price", 0) or 0) * 0.4,
+            "status": st,
+        })
+    return {"mode": "live", "items": items or DEMO_STOCK_COMBOS}
 
 
 @app.post("/api/swagger/call")

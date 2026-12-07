@@ -27,7 +27,24 @@ export default function App() {
   const [phoneInput, setPhoneInput] = useState('3124840195');
   const [phoneResult, setPhoneResult] = useState<any>(null);
   const [pnl, setPnl] = useState<any>(null);
+  const [adSpend, setAdSpend] = useState('2850000');
+  const [fromDate, setFromDate] = useState('2026-11-01');
+  const [untilDate, setUntilDate] = useState('2026-12-07');
   const [stock, setStock] = useState<any[]>([]);
+  const [comboQty, setComboQty] = useState(3);
+  const [comboPrice, setComboPrice] = useState(279900);
+  const [comboCost, setComboCost] = useState(108000);
+  const [swaggerTool, setSwaggerTool] = useState('list_orders');
+  const [swaggerArgs, setSwaggerArgs] = useState('{\n  "from": "2026-12-01",\n  "until": "2026-12-07",\n  "start": 0,\n  "result_number": 20\n}');
+  const [swaggerOut, setSwaggerOut] = useState<string>('');
+
+  const loadAll = (isDemo: boolean) => {
+    const q = `demo=${isDemo}`;
+    fetch(`/api/pilar2/pre-dispatch?${q}`).then((r) => r.json()).then((d) => setPreDispatch(d.items || [])).catch(() => {});
+    fetch(`/api/pilar3/pnl?${q}&from_date=${fromDate}&until_date=${untilDate}&ad_spend=${Number(adSpend) || 0}`)
+      .then((r) => r.json()).then((d) => setPnl(d.pnl || null)).catch(() => {});
+    fetch(`/api/pilar4/stock-combos?${q}`).then((r) => r.json()).then((d) => setStock(d.items || [])).catch(() => {});
+  };
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -47,14 +64,14 @@ export default function App() {
           if (r.ok) {
             setConnected(true);
             setDemoMode(false);
+            loadAll(false);
           }
         })
         .catch(() => {});
+    } else {
+      loadAll(demoMode);
     }
-    fetch('/api/pilar2/pre-dispatch?demo=true').then((r) => r.json()).then((d) => setPreDispatch(d.items || [])).catch(() => {});
-    fetch('/api/pilar3/pnl?demo=true').then((r) => r.json()).then((d) => setPnl(d.pnl || null)).catch(() => {});
-    fetch('/api/pilar4/stock-combos').then((r) => r.json()).then((d) => setStock(d.items || [])).catch(() => {});
-  }, []);
+  }, [demoMode]);
 
   const loginWithDropi = async () => {
     const redirectUri = `${window.location.origin}/`;
@@ -302,25 +319,51 @@ export default function App() {
 
       {tab === 'pilar5' && (
         <div style={card}>
-          <h2 style={{ marginTop: 0 }}>Pilar 5 · Dev Hub Swagger & Guías Interactivas</h2>
-          <p style={{ color: '#94a3b8', fontSize: 14 }}>
+          <h2 style={{ marginTop: 0 }}>Pilar 5 · Dev Hub Swagger Live & Guías Interactivas</h2>
+          <p style={{ color: '#94a3b8', fontSize: 13 }}>
             Endpoint oficial: <code>https://mcp.dropi.co/mcp</code> · Protocolo: <code>MCP Streamable HTTP (2025-03-26)</code> · 11 herramientas + 4 recursos <code>dropi://</code> + prompt <code>analyze_sales</code>.
           </p>
-          <pre style={{ background: '#020617', padding: 14, borderRadius: 10, overflowX: 'auto', fontSize: 12, color: '#a5f3fc' }}>
-{`POST https://mcp.dropi.co/mcp
-Authorization: Bearer <OAUTH_ACCESS_TOKEN>
-Mcp-Session-Id: <SESSION_ID>
-
-{
-  "jsonrpc": "2.0",
-  "id": 1,
-  "method": "tools/call",
-  "params": {
-    "name": "get_customer_fingerprint_profile",
-    "arguments": { "phone": "3124840195" }
-  }
-}`}
-          </pre>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 12 }}>
+            <select
+              value={swaggerTool}
+              onChange={(e) => setSwaggerTool(e.target.value)}
+              style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid #334155', background: '#0b1120', color: '#fff', fontWeight: 600 }}
+            >
+              {['list_orders', 'get_order', 'get_customer_fingerprint_profile', 'quote_shipping', 'search_cities', 'list_products', 'list_carriers', 'list_departments', 'list_statuses', 'list_categories', 'create_order'].map((t) => (
+                <option key={t} value={t}>{t}</option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  const res = await fetch('/api/swagger/call', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ name: swaggerTool, arguments: JSON.parse(swaggerArgs || '{}') }),
+                  });
+                  const data = await res.json();
+                  setSwaggerOut(res.ok ? (data.raw || JSON.stringify(data, null, 2)) : `Error ${res.status}: ${data.detail || JSON.stringify(data)}`);
+                } catch (err: any) {
+                  setSwaggerOut(String(err));
+                }
+              }}
+              style={{ padding: '8px 16px', borderRadius: 8, border: 'none', background: '#2563eb', color: '#fff', fontWeight: 700, cursor: 'pointer' }}
+            >
+              Ejecutar en Vivo
+            </button>
+          </div>
+          <textarea
+            value={swaggerArgs}
+            onChange={(e) => setSwaggerArgs(e.target.value)}
+            rows={5}
+            style={{ width: '100%', marginTop: 10, background: '#020617', padding: 12, borderRadius: 10, border: '1px solid #1f2937', color: '#e2e8f0', fontFamily: 'monospace', fontSize: 12 }}
+          />
+          {swaggerOut && (
+            <pre style={{ marginTop: 10, background: '#020617', padding: 14, borderRadius: 10, overflowX: 'auto', fontSize: 12, color: '#86efac', maxHeight: 280 }}>
+              {swaggerOut}
+            </pre>
+          )}
         </div>
       )}
     </div>
