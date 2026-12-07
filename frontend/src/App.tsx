@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BookOpen, Lock, Package, Rocket, ShieldCheck, TrendingUp, Unlock } from 'lucide-react';
+import { BookOpen, Check, Copy, Lock, Package, Rocket, ShieldCheck, TrendingUp, Unlock } from 'lucide-react';
 
 type Tab = 'pilar1' | 'pilar2' | 'pilar3' | 'pilar4' | 'pilar5';
 
@@ -25,6 +25,7 @@ const cartoonCard: React.CSSProperties = {
   borderRadius: 20,
   padding: 22,
   boxShadow: `6px 6px 0px ${INK}`,
+  overflow: 'hidden',
 };
 
 const cartoonBtn = (bg: string, color = '#FFFFFF'): React.CSSProperties => ({
@@ -53,26 +54,59 @@ const pill = (sem: string): React.CSSProperties => ({
   color: INK,
 });
 
+const TOOL_DEFAULTS: Record<string, string> = {
+  list_orders: '{\n  "from": "2026-12-01",\n  "until": "2026-12-07",\n  "start": 0,\n  "result_number": 20\n}',
+  get_order: '{\n  "order_id": "99758305"\n}',
+  get_customer_fingerprint_profile: '{\n  "phone": "3124840195"\n}',
+  quote_shipping: '{\n  "city_id": 11001,\n  "with_collection": true,\n  "products": [{ "id": 123456, "quantity": 1 }]\n}',
+  search_cities: '{\n  "query": "Medellín"\n}',
+  list_products: '{\n  "limit": 20\n}',
+  list_carriers: '{}',
+  list_departments: '{}',
+  list_statuses: '{}',
+  list_categories: '{}',
+  create_order: '{\n  "name": "Camila",\n  "surname": "Gómez",\n  "phone": "3001234567",\n  "dir": "Cra 15 # 45-20",\n  "city": "BOGOTA",\n  "state": "BOGOTA D.C.",\n  "payment_method": "COD",\n  "products": [{ "id": 123456, "quantity": 1, "price": 99900 }]\n}',
+};
+
 export default function App() {
   const [tab, setTab] = useState<Tab>('pilar2');
   const [readOnlyLock, setReadOnlyLock] = useState(true);
   const [demoMode, setDemoMode] = useState(true);
+  const [exchanging, setExchanging] = useState(false);
   const [token, setToken] = useState('');
   const [connected, setConnected] = useState(false);
 
   const [preDispatch, setPreDispatch] = useState<PreDispatchItem[]>([]);
   const [phoneInput, setPhoneInput] = useState('3124840195');
   const [phoneResult, setPhoneResult] = useState<any>(null);
+
   const [pnl, setPnl] = useState<any>(null);
+  const [fromDate, setFromDate] = useState('2026-11-01');
+  const [untilDate, setUntilDate] = useState('2026-12-07');
+  const [adSpend, setAdSpend] = useState('2850000');
+
   const [stock, setStock] = useState<any[]>([]);
+  const [comboPrice, setComboPrice] = useState(279900);
+  const [comboCost, setComboCost] = useState(108000);
+  const [comboShip, setComboShip] = useState(18000);
+  const [comboRetPct, setComboRetPct] = useState(15);
+
   const [swaggerTool, setSwaggerTool] = useState('list_orders');
-  const [swaggerArgs, setSwaggerArgs] = useState('{\n  "from": "2026-12-01",\n  "until": "2026-12-07",\n  "start": 0,\n  "result_number": 20\n}');
+  const [swaggerArgs, setSwaggerArgs] = useState(TOOL_DEFAULTS.list_orders);
   const [swaggerOut, setSwaggerOut] = useState('');
+  const [copied, setCopied] = useState(false);
+
+  const loadPnl = (isDemo: boolean) => {
+    fetch(`/api/pilar3/pnl?demo=${isDemo}&from_date=${fromDate}&until_date=${untilDate}&ad_spend=${Number(adSpend) || 0}`)
+      .then((r) => r.json())
+      .then((d) => setPnl(d.pnl || null))
+      .catch(() => {});
+  };
 
   const loadAll = (isDemo: boolean) => {
     const q = `demo=${isDemo}`;
     fetch(`/api/pilar2/pre-dispatch?${q}`).then((r) => r.json()).then((d) => setPreDispatch(d.items || [])).catch(() => {});
-    fetch(`/api/pilar3/pnl?${q}`).then((r) => r.json()).then((d) => setPnl(d.pnl || null)).catch(() => {});
+    loadPnl(isDemo);
     fetch(`/api/pilar4/stock-combos?${q}`).then((r) => r.json()).then((d) => setStock(d.items || [])).catch(() => {});
   };
 
@@ -85,6 +119,7 @@ export default function App() {
       sessionStorage.removeItem('dropi_pkce_verifier');
       sessionStorage.removeItem('dropi_client_id');
       window.history.replaceState({}, '', window.location.pathname);
+      setExchanging(true);
       fetch('/api/auth/exchange', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -94,11 +129,19 @@ export default function App() {
           if (r.ok) {
             setConnected(true);
             setDemoMode(false);
-            loadAll(false);
+          } else {
+            loadAll(true);
           }
         })
-        .catch(() => {});
+        .catch(() => loadAll(true))
+        .finally(() => setExchanging(false));
     } else {
+      loadAll(demoMode);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!exchanging) {
       loadAll(demoMode);
     }
   }, [demoMode]);
@@ -145,6 +188,14 @@ export default function App() {
     setPhoneResult(await res.json());
   };
 
+  const redCount = preDispatch.filter((i) => i.semaphore === 'RED').length;
+  const yellowCount = preDispatch.filter((i) => i.semaphore === 'YELLOW').length;
+  const greenCount = preDispatch.filter((i) => i.semaphore === 'GREEN').length;
+
+  const retFrac = comboRetPct / 100;
+  const comboExpectedNet = Math.round((1 - retFrac) * (comboPrice - comboCost - comboShip) - retFrac * (comboShip * 1.05));
+  const comboBreakEvenRoas = comboExpectedNet > 0 ? (comboPrice / comboExpectedNet).toFixed(2) : '∞';
+
   return (
     <div style={{ maxWidth: 1180, margin: '0 auto', padding: '24px 18px 64px' }}>
       {/* Cartoon Dropi Header */}
@@ -170,7 +221,7 @@ export default function App() {
             <Rocket size={28} color={DROPI_ORANGE} strokeWidth={2.6} />
           </div>
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <h1 style={{ margin: 0, fontSize: 26, fontWeight: 900, color: '#FFFFFF', textShadow: `2px 2px 0px ${INK}` }}>
                 DropiPilot MCP
               </h1>
@@ -186,7 +237,7 @@ export default function App() {
 
         <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
           <button type="button" onClick={loginWithDropi} style={cartoonBtn(connected ? '#22C55E' : '#FFFFFF', INK)}>
-            {connected ? 'Dropi Conectado ✓' : 'Conectar con Dropi MCP'}
+            {exchanging ? 'Conectando...' : connected ? 'Dropi Conectado ✓' : 'Conectar con Dropi MCP'}
           </button>
           <button type="button" onClick={() => setDemoMode(!demoMode)} style={cartoonBtn(demoMode ? '#38BDF8' : '#E2E8F0', INK)}>
             {demoMode ? 'Modo Demo' : 'Cuenta Real'}
@@ -226,7 +277,9 @@ export default function App() {
 
       {tab === 'pilar1' && (
         <div style={cartoonCard}>
-          <h2 style={{ marginTop: 0, fontSize: 20, fontWeight: 900 }}>Pilar 1 · Conexión Segura OAuth2 PKCE + Escudo `create_order`</h2>
+          <h2 style={{ marginTop: 0, fontSize: 20, fontWeight: 900 }}>
+            Pilar 1 · Conexión Segura OAuth2 PKCE + Escudo <code>create_order</code>
+          </h2>
           <p style={{ color: '#475569', fontSize: 14 }}>
             Conecta tu cuenta oficial de <code>https://mcp.dropi.co/mcp</code>. El interruptor <strong>Read-Only</strong> bloquea la creación accidental de envíos reales.
           </p>
@@ -241,7 +294,7 @@ export default function App() {
               value={token}
               onChange={(e) => setToken(e.target.value)}
               placeholder="O pega tu Bearer Token OAuth2..."
-              style={{ flex: 1, minWidth: 260, padding: '10px 14px', borderRadius: 12, border: `2.5px solid ${INK}`, background: '#FFF8EE', fontWeight: 600 }}
+              style={{ flex: 1, minWidth: 240, padding: '10px 14px', borderRadius: 12, border: `2.5px solid ${INK}`, background: '#FFF8EE', fontWeight: 600 }}
             />
             <button type="button" onClick={connectToken} style={cartoonBtn('#38BDF8', INK)}>
               {connected ? 'Conectado ✓' : 'Conectar Token'}
@@ -252,6 +305,20 @@ export default function App() {
 
       {tab === 'pilar2' && (
         <div style={{ display: 'grid', gap: 18 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 14 }}>
+            {[
+              ['🔴 Alto Riesgo', redCount, '#FECACA'],
+              ['🟡 Precaución', yellowCount, '#FDE68A'],
+              ['🟢 Despacho Directo', greenCount, '#BBF7D0'],
+              ['💸 Flete Protegido Est.', `$${(redCount * 19000).toLocaleString()} COP`, '#BAE6FD'],
+            ].map(([lbl, val, bg]) => (
+              <div key={String(lbl)} style={{ padding: 14, borderRadius: 16, background: String(bg), border: `2.5px solid ${INK}`, boxShadow: `4px 4px 0px ${INK}` }}>
+                <div style={{ fontSize: 12, fontWeight: 800 }}>{lbl}</div>
+                <div style={{ fontSize: 22, fontWeight: 900, marginTop: 4 }}>{val}</div>
+              </div>
+            ))}
+          </div>
+
           <div style={cartoonCard}>
             <h2 style={{ marginTop: 0, fontSize: 20, fontWeight: 900 }}>Pilar 2 · Semáforo Pre-Despacho (Anti-Devoluciones)</h2>
             <p style={{ color: '#475569', fontSize: 13 }}>
@@ -262,7 +329,7 @@ export default function App() {
                 value={phoneInput}
                 onChange={(e) => setPhoneInput(e.target.value)}
                 placeholder="Celular (ej. 3124840195)"
-                style={{ padding: '10px 14px', borderRadius: 12, border: `2.5px solid ${INK}`, background: '#FFF8EE', width: 240, fontWeight: 700 }}
+                style={{ padding: '10px 14px', borderRadius: 12, border: `2.5px solid ${INK}`, background: '#FFF8EE', width: 240, maxWidth: '100%', fontWeight: 700 }}
               />
               <button type="button" onClick={checkPhone} style={cartoonBtn('#4ADE80', INK)}>
                 Consultar Huella
@@ -307,49 +374,135 @@ export default function App() {
       )}
 
       {tab === 'pilar3' && pnl && (
-        <div style={cartoonCard}>
-          <h2 style={{ marginTop: 0, fontSize: 20, fontWeight: 900 }}>Pilar 3 · P&L Real Post-Devolución ({pnl.period})</h2>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 14, marginTop: 14 }}>
-            {[
-              ['Efectividad Real', `${pnl.effectiveness_pct}%`, '#BBF7D0'],
-              ['Utilidad Neta Real', `$${pnl.net_profit_cop.toLocaleString()} COP`, '#BAE6FD'],
-              ['ROAS en Meta Ads', `${pnl.roas_ads}x`, '#FDE68A'],
-              ['Margen Neto Real', `${pnl.real_net_margin_pct}%`, '#E9D5FF'],
-            ].map(([lbl, val, bg]) => (
-              <div key={String(lbl)} style={{ padding: 16, borderRadius: 16, background: String(bg), border: `2.5px solid ${INK}`, boxShadow: `4px 4px 0px ${INK}` }}>
-                <div style={{ fontSize: 12, fontWeight: 800 }}>{lbl}</div>
-                <div style={{ fontSize: 24, fontWeight: 900, marginTop: 4 }}>{val}</div>
+        <div style={{ display: 'grid', gap: 18 }}>
+          <div style={cartoonCard}>
+            <h2 style={{ marginTop: 0, fontSize: 20, fontWeight: 900 }}>Pilar 3 · P&L Real Post-Devolución ({pnl.period})</h2>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 16 }}>
+              <div>
+                <div style={{ fontSize: 11, fontWeight: 800, marginBottom: 4 }}>Desde</div>
+                <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} style={{ padding: '8px 10px', borderRadius: 10, border: `2px solid ${INK}`, background: '#FFF8EE', fontWeight: 700 }} />
               </div>
-            ))}
+              <div>
+                <div style={{ fontSize: 11, fontWeight: 800, marginBottom: 4 }}>Hasta</div>
+                <input type="date" value={untilDate} onChange={(e) => setUntilDate(e.target.value)} style={{ padding: '8px 10px', borderRadius: 10, border: `2px solid ${INK}`, background: '#FFF8EE', fontWeight: 700 }} />
+              </div>
+              <div>
+                <div style={{ fontSize: 11, fontWeight: 800, marginBottom: 4 }}>Gasto en Pauta (COP)</div>
+                <input type="number" value={adSpend} onChange={(e) => setAdSpend(e.target.value)} style={{ padding: '8px 10px', borderRadius: 10, border: `2px solid ${INK}`, background: '#FFF8EE', fontWeight: 700, width: 150 }} />
+              </div>
+              <button type="button" onClick={() => loadPnl(demoMode)} style={cartoonBtn(DROPI_ORANGE, '#FFFFFF')}>
+                Recalcular P&L
+              </button>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 14 }}>
+              {[
+                ['Efectividad Real', `${pnl.effectiveness_pct}% (${pnl.delivered}/${pnl.delivered + pnl.returned})`, '#BBF7D0'],
+                ['Utilidad Neta Real', `$${pnl.net_profit_cop.toLocaleString()} COP`, '#BAE6FD'],
+                ['ROAS en Meta Ads', `${pnl.roas_ads}x`, '#FDE68A'],
+                ['Margen Neto Real', `${pnl.real_net_margin_pct}%`, '#E9D5FF'],
+              ].map(([lbl, val, bg]) => (
+                <div key={String(lbl)} style={{ padding: 16, borderRadius: 16, background: String(bg), border: `2.5px solid ${INK}`, boxShadow: `4px 4px 0px ${INK}` }}>
+                  <div style={{ fontSize: 12, fontWeight: 800 }}>{lbl}</div>
+                  <div style={{ fontSize: 20, fontWeight: 900, marginTop: 4 }}>{val}</div>
+                </div>
+              ))}
+            </div>
           </div>
+
+          {pnl.top_cities?.length > 0 && (
+            <div style={cartoonCard}>
+              <h3 style={{ marginTop: 0, fontWeight: 900 }}>Rentabilidad por Ciudad</h3>
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                  <thead>
+                    <tr style={{ borderBottom: `2.5px solid ${INK}`, textAlign: 'left' }}>
+                      <th style={{ padding: 10 }}>Ciudad</th>
+                      <th style={{ padding: 10 }}>Transp.</th>
+                      <th style={{ padding: 10 }}>Entregados</th>
+                      <th style={{ padding: 10 }}>Devueltos</th>
+                      <th style={{ padding: 10 }}>Impacto Neto</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pnl.top_cities.map((c: any) => (
+                      <tr key={c.city} style={{ borderBottom: '1.5px solid #E2E8F0' }}>
+                        <td style={{ padding: 10, fontWeight: 800 }}>{c.city}</td>
+                        <td style={{ padding: 10 }}>{c.carrier}</td>
+                        <td style={{ padding: 10 }}>{c.delivered}</td>
+                        <td style={{ padding: 10 }}>{c.returned}</td>
+                        <td style={{ padding: 10, fontWeight: 800, color: c.net_cop >= 0 ? '#15803D' : '#B91C1C' }}>
+                          ${Math.round(c.net_cop).toLocaleString()} COP
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
       {tab === 'pilar4' && (
-        <div style={cartoonCard}>
-          <h2 style={{ marginTop: 0, fontSize: 20, fontWeight: 900 }}>Pilar 4 · Radar de Stock y Combos Rentables</h2>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-            <thead>
-              <tr style={{ borderBottom: `2.5px solid ${INK}`, textAlign: 'left' }}>
-                <th style={{ padding: 10 }}>Producto</th>
-                <th style={{ padding: 10 }}>Stock</th>
-                <th style={{ padding: 10 }}>Velocidad/día</th>
-                <th style={{ padding: 10 }}>Días restantes</th>
-                <th style={{ padding: 10 }}>Estado</th>
-              </tr>
-            </thead>
-            <tbody>
-              {stock.map((s) => (
-                <tr key={s.id} style={{ borderBottom: '1.5px solid #E2E8F0' }}>
-                  <td style={{ padding: 10, fontWeight: 800 }}>{s.name}</td>
-                  <td style={{ padding: 10 }}>{s.stock}</td>
-                  <td style={{ padding: 10 }}>{s.daily_velocity}</td>
-                  <td style={{ padding: 10 }}>{s.days_left} días</td>
-                  <td style={{ padding: 10 }}><span style={pill(s.status === 'CRITICAL' ? 'RED' : s.status === 'LOW_STOCK' ? 'YELLOW' : 'GREEN')}>{s.status}</span></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div style={{ display: 'grid', gap: 18 }}>
+          <div style={cartoonCard}>
+            <h2 style={{ marginTop: 0, fontSize: 20, fontWeight: 900 }}>Pilar 4 · Radar de Stock</h2>
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                <thead>
+                  <tr style={{ borderBottom: `2.5px solid ${INK}`, textAlign: 'left' }}>
+                    <th style={{ padding: 10 }}>Producto</th>
+                    <th style={{ padding: 10 }}>Precio Venta</th>
+                    <th style={{ padding: 10 }}>Stock</th>
+                    <th style={{ padding: 10 }}>Días restantes</th>
+                    <th style={{ padding: 10 }}>Estado</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {stock.map((s) => (
+                    <tr key={s.id} style={{ borderBottom: '1.5px solid #E2E8F0' }}>
+                      <td style={{ padding: 10, fontWeight: 800 }}>{s.name}</td>
+                      <td style={{ padding: 10 }}>${Number(s.sale_price || 0).toLocaleString()}</td>
+                      <td style={{ padding: 10 }}>{s.stock}</td>
+                      <td style={{ padding: 10 }}>{s.days_left} días</td>
+                      <td style={{ padding: 10 }}><span style={pill(s.status === 'CRITICAL' ? 'RED' : s.status === 'LOW_STOCK' ? 'YELLOW' : 'GREEN')}>{s.status}</span></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div style={cartoonCard}>
+            <h3 style={{ marginTop: 0, fontWeight: 900 }}>Simulador de Combos Rentables (&ldquo;Paga 2, lleva 3&rdquo;)</h3>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12 }}>
+              <div>
+                <div style={{ fontSize: 11, fontWeight: 800, marginBottom: 4 }}>Precio Combo (COP)</div>
+                <input type="number" value={comboPrice} onChange={(e) => setComboPrice(Number(e.target.value))} style={{ width: '100%', padding: 8, borderRadius: 10, border: `2px solid ${INK}`, background: '#FFF8EE', fontWeight: 700 }} />
+              </div>
+              <div>
+                <div style={{ fontSize: 11, fontWeight: 800, marginBottom: 4 }}>Costo Productos (COP)</div>
+                <input type="number" value={comboCost} onChange={(e) => setComboCost(Number(e.target.value))} style={{ width: '100%', padding: 8, borderRadius: 10, border: `2px solid ${INK}`, background: '#FFF8EE', fontWeight: 700 }} />
+              </div>
+              <div>
+                <div style={{ fontSize: 11, fontWeight: 800, marginBottom: 4 }}>Flete Promedio (COP)</div>
+                <input type="number" value={comboShip} onChange={(e) => setComboShip(Number(e.target.value))} style={{ width: '100%', padding: 8, borderRadius: 10, border: `2px solid ${INK}`, background: '#FFF8EE', fontWeight: 700 }} />
+              </div>
+              <div>
+                <div style={{ fontSize: 11, fontWeight: 800, marginBottom: 4 }}>% Devolución Esperada</div>
+                <input type="number" value={comboRetPct} onChange={(e) => setComboRetPct(Number(e.target.value))} style={{ width: '100%', padding: 8, borderRadius: 10, border: `2px solid ${INK}`, background: '#FFF8EE', fontWeight: 700 }} />
+              </div>
+            </div>
+            <div style={{ marginTop: 14, display: 'flex', gap: 14, flexWrap: 'wrap' }}>
+              <div style={{ padding: '10px 16px', borderRadius: 12, background: '#BBF7D0', border: `2px solid ${INK}`, fontWeight: 900 }}>
+                Utilidad Esperada / Combo: ${comboExpectedNet.toLocaleString()} COP
+              </div>
+              <div style={{ padding: '10px 16px', borderRadius: 12, background: '#FDE68A', border: `2px solid ${INK}`, fontWeight: 900 }}>
+                ROAS Break-Even: {comboBreakEvenRoas}x
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
@@ -362,10 +515,14 @@ export default function App() {
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 12 }}>
             <select
               value={swaggerTool}
-              onChange={(e) => setSwaggerTool(e.target.value)}
+              onChange={(e) => {
+                const t = e.target.value;
+                setSwaggerTool(t);
+                setSwaggerArgs(TOOL_DEFAULTS[t] || '{}');
+              }}
               style={{ padding: '10px 14px', borderRadius: 12, border: `2.5px solid ${INK}`, background: '#FFF8EE', fontWeight: 800 }}
             >
-              {['list_orders', 'get_order', 'get_customer_fingerprint_profile', 'quote_shipping', 'search_cities', 'list_products', 'list_carriers', 'list_departments', 'list_statuses', 'list_categories', 'create_order'].map((t) => (
+              {Object.keys(TOOL_DEFAULTS).map((t) => (
                 <option key={t} value={t}>{t}</option>
               ))}
             </select>
@@ -388,15 +545,27 @@ export default function App() {
             >
               Ejecutar en Vivo
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                void navigator.clipboard?.writeText(swaggerArgs);
+                setCopied(true);
+                window.setTimeout(() => setCopied(false), 1500);
+              }}
+              style={cartoonBtn('#FFFFFF', INK)}
+            >
+              {copied ? <Check size={14} /> : <Copy size={14} />}
+              {copied ? 'Copiado' : 'Copiar JSON'}
+            </button>
           </div>
           <textarea
             value={swaggerArgs}
             onChange={(e) => setSwaggerArgs(e.target.value)}
-            rows={5}
+            rows={6}
             style={{ width: '100%', marginTop: 12, background: '#0F172A', padding: 14, borderRadius: 14, border: `2.5px solid ${INK}`, color: '#F8FAFC', fontFamily: 'monospace', fontSize: 12 }}
           />
           {swaggerOut && (
-            <pre style={{ marginTop: 12, background: '#0F172A', padding: 14, borderRadius: 14, border: `2.5px solid ${INK}`, overflowX: 'auto', fontSize: 12, color: '#86EFAC', maxHeight: 280 }}>
+            <pre style={{ marginTop: 12, background: '#0F172A', padding: 14, borderRadius: 14, border: `2.5px solid ${INK}`, overflowX: 'auto', fontSize: 12, color: '#86EFAC', maxHeight: 300 }}>
               {swaggerOut}
             </pre>
           )}
