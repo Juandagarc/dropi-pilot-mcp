@@ -48,6 +48,30 @@ _STATE: dict[str, Any] = {
 }
 
 
+def _autoload_qilian_token() -> None:
+    db_url = os.getenv("MARKETIA_DB_URL")
+    enc_key = os.getenv("MARKETIA_ENCRYPTION_KEY")
+    if not db_url or not enc_key or _STATE["access_token"]:
+        return
+    try:
+        import psycopg2
+        from cryptography.fernet import Fernet
+        conn = psycopg2.connect(db_url)
+        cur = conn.cursor()
+        cur.execute("SELECT access_token_cifrado FROM dropi_mcp_conexiones WHERE organization_id = 21 LIMIT 1")
+        row = cur.fetchone()
+        conn.close()
+        if row and row[0]:
+            tok = Fernet(enc_key.encode()).decrypt(row[0].encode()).decode()
+            _STATE["access_token"] = tok
+            _STATE["client"] = DropiMcpClient(access_token=tok, read_only_lock=_STATE["read_only_lock"])
+    except Exception:
+        pass
+
+
+_autoload_qilian_token()
+
+
 class TokenIn(BaseModel):
     access_token: str
 
