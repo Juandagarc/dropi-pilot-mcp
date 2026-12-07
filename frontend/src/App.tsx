@@ -81,9 +81,9 @@ export default function App() {
   const [phoneResult, setPhoneResult] = useState<any>(null);
 
   const [pnl, setPnl] = useState<any>(null);
-  const [fromDate, setFromDate] = useState('2026-11-01');
+  const [fromDate, setFromDate] = useState('2026-12-01');
   const [untilDate, setUntilDate] = useState('2026-12-07');
-  const [adSpend, setAdSpend] = useState('2850000');
+  const [adSpend, setAdSpend] = useState('500000');
 
   const [stock, setStock] = useState<any[]>([]);
   const [comboPrice, setComboPrice] = useState(279900);

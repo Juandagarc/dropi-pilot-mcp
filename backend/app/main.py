@@ -277,14 +277,16 @@ async def get_pnl(
     margin = round((net / gross * 100), 1) if gross > 0 else 0.0
 
     city_map: dict[str, dict[str, Any]] = {}
-    for o in ent + dev:
+    source_for_cities = (ent + dev) if (ent or dev) else all_orders
+    for o in source_for_cities:
         c = o.get("city", "OTRA") or "OTRA"
         if c not in city_map:
             city_map[c] = {"city": c, "delivered": 0, "returned": 0, "carrier": o.get("shipping_company", ""), "net_cop": 0.0}
-        if o.get("status", "").upper() == "ENTREGADO":
+        st = o.get("status", "").upper()
+        if st == "ENTREGADO":
             city_map[c]["delivered"] += 1
             city_map[c]["net_cop"] += float(o.get("total", 0) or 0) * 0.45
-        else:
+        elif st == "DEVOLUCION EXITOSA":
             city_map[c]["returned"] += 1
             city_map[c]["net_cop"] -= 19000
 
