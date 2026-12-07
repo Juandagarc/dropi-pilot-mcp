@@ -13,6 +13,7 @@ from app.demo_data import DEMO_PNL, DEMO_PRE_DISPATCH, DEMO_STOCK_COMBOS
 from app.mcp_client import (
     DROPI_MCP_URL,
     DROPI_OAUTH_AUTHORIZE,
+    DROPI_OAUTH_REGISTER,
     DROPI_OAUTH_TOKEN,
     DropiMcpClient,
     STATIC_RESOURCES,
@@ -40,6 +41,7 @@ _STATE: dict[str, Any] = {
     "read_only_lock": True,
     "access_token": None,
     "client": DropiMcpClient(access_token=None, read_only_lock=True),
+    "client_ids": {},
 }
 
 
@@ -83,15 +85,34 @@ async def health() -> dict[str, Any]:
 
 
 @app.get("/api/auth/pkce-url")
-async def pkce_url(redirect_uri: str = "http://localhost:5173/callback", client_id: str = "dropi-pilot-mcp") -> dict[str, str]:
+async def pkce_url(redirect_uri: str = "http://localhost:5173/") -> dict[str, str]:
+    client_id = _STATE["client_ids"].get(redirect_uri)
+    if not client_id:
+        async with httpx.AsyncClient(timeout=15.0) as http:
+            reg = await http.post(
+                DROPI_OAUTH_REGISTER,
+                json={
+                    "client_name": "DropiPilot MCP",
+                    "redirect_uris": [redirect_uri],
+                    "grant_types": ["authorization_code", "refresh_token"],
+                    "response_types": ["code"],
+                    "token_endpoint_auth_method": "none",
+                },
+            )
+            reg.raise_for_status()
+            client_id = reg.json()["client_id"]
+            _STATE["client_ids"][redirect_uri] = client_id
     verifier, challenge = generate_pkce_pair()
-    url = (
-        f"{DROPI_OAUTH_AUTHORIZE}?response_type=code"
-        f"&client_id={client_id}"
-        f"&redirect_uri={redirect_uri}"
-        f"&code_challenge={challenge}&code_challenge_method=S256"
-    )
-    return {"authorize_url": url, "code_verifier": verifier}
+    from urllib.parse import urlencode
+    qs = urlencode({
+        "response_type": "code",
+        "client_id": client_id,
+        "redirect_uri": redirect_uri,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+        "scope": "read:inventory read:orders read:billing read:reports",
+    })
+    return {"authorize_url": f"{DROPI_OAUTH_AUTHORIZE}?{qs}", "code_verifier": verifier, "client_id": client_id}
 
 
 @app.post("/api/auth/exchange")

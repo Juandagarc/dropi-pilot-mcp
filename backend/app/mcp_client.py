@@ -12,8 +12,9 @@ from typing import Any
 import httpx
 
 DROPI_MCP_URL = "https://mcp.dropi.co/mcp"
-DROPI_OAUTH_AUTHORIZE = "https://mcp.dropi.co/oauth/authorize"
+DROPI_OAUTH_AUTHORIZE = "https://mcp.dropi.co/login/authorize"
 DROPI_OAUTH_TOKEN = "https://mcp.dropi.co/oauth/token"
+DROPI_OAUTH_REGISTER = "https://mcp.dropi.co/oauth/register"
 
 STATIC_RESOURCES = (
     "dropi://logistic/carriers",

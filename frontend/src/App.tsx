@@ -33,13 +33,15 @@ export default function App() {
     const params = new URLSearchParams(window.location.search);
     const code = params.get('code');
     const verifier = sessionStorage.getItem('dropi_pkce_verifier');
-    if (code && verifier) {
+    const cid = sessionStorage.getItem('dropi_client_id');
+    if (code && verifier && cid) {
       sessionStorage.removeItem('dropi_pkce_verifier');
+      sessionStorage.removeItem('dropi_client_id');
       window.history.replaceState({}, '', window.location.pathname);
       fetch('/api/auth/exchange', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code, code_verifier: verifier, redirect_uri: `${window.location.origin}/` }),
+        body: JSON.stringify({ code, code_verifier: verifier, redirect_uri: `${window.location.origin}/`, client_id: cid }),
       })
         .then((r) => {
           if (r.ok) {
@@ -58,8 +60,9 @@ export default function App() {
     const redirectUri = `${window.location.origin}/`;
     const res = await fetch(`/api/auth/pkce-url?redirect_uri=${encodeURIComponent(redirectUri)}`);
     const data = await res.json();
-    if (data.code_verifier && data.authorize_url) {
+    if (data.code_verifier && data.authorize_url && data.client_id) {
       sessionStorage.setItem('dropi_pkce_verifier', data.code_verifier);
+      sessionStorage.setItem('dropi_client_id', data.client_id);
       window.location.href = data.authorize_url;
     }
   };
