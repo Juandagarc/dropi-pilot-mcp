@@ -320,7 +320,7 @@ async def get_stock_combos(demo: bool = True) -> dict[str, Any]:
     if demo or not client.access_token:
         return {"mode": "demo", "items": DEMO_STOCK_COMBOS}
 
-    res = await client.call_tool("list_products", {"limit": 20})
+    res = await client.call_tool("list_products", {})
     prods = parse_toon_items(res["raw"])
     items = []
     for p in prods[:15]:

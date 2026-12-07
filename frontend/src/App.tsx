@@ -60,7 +60,7 @@ const TOOL_DEFAULTS: Record<string, string> = {
   get_customer_fingerprint_profile: '{\n  "phone": "3124840195"\n}',
   quote_shipping: '{\n  "city_id": 11001,\n  "with_collection": true,\n  "products": [{ "id": 123456, "quantity": 1 }]\n}',
   search_cities: '{\n  "query": "Medellín"\n}',
-  list_products: '{\n  "limit": 20\n}',
+  list_products: '{}',
   list_carriers: '{}',
   list_departments: '{}',
   list_statuses: '{}',
