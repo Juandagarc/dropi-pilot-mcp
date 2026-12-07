@@ -1,0 +1,168 @@
+"""Standalone Dropi MCP Client (Streamable HTTP 2025-03-26 + TOON parser + Read-Only Lock)."""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import secrets
+import time
+from base64 import urlsafe_b64encode
+from typing import Any
+
+import httpx
+
+DROPI_MCP_URL = "https://mcp.dropi.co/mcp"
+DROPI_OAUTH_AUTHORIZE = "https://mcp.dropi.co/oauth/authorize"
+DROPI_OAUTH_TOKEN = "https://mcp.dropi.co/oauth/token"
+
+STATIC_RESOURCES = (
+    "dropi://logistic/carriers",
+    "dropi://logistic/departments",
+    "dropi://orders/statuses",
+    "dropi://products/categories",
+)
+
+
+def generate_pkce_pair() -> tuple[str, str]:
+    """Generate (code_verifier, code_challenge) for OAuth2 PKCE."""
+    verifier = secrets.token_urlsafe(64)
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    challenge = urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+    return verifier, challenge
+
+
+def parse_toon_items(text: str) -> list[dict[str, str]]:
+    """Parse Dropi's compact TOON list_orders output into structured dicts."""
+    items: list[dict[str, str]] = []
+    cur: dict[str, str] | None = None
+    for line in text.splitlines():
+        m_start = re.match(r'^\s*-\s+([a-zA-Z0-9_]+):\s*(.*)$', line)
+        if m_start:
+            if cur:
+                items.append(cur)
+            cur = {m_start.group(1): m_start.group(2).strip().strip('"')}
+            continue
+        if cur is not None:
+            m_kv = re.match(r'^\s+([a-zA-Z0-9_]+):\s*(.*)$', line)
+            if m_kv:
+                cur[m_kv.group(1)] = m_kv.group(2).strip().strip('"')
+    if cur:
+        items.append(cur)
+    return items
+
+
+def parse_toon_kv(text: str) -> dict[str, Any]:
+    """Parse flat TOON key-value output (e.g. get_customer_fingerprint_profile)."""
+    out: dict[str, Any] = {}
+    for line in text.splitlines():
+        m = re.match(r'^\s*([a-zA-Z0-9_]+):\s*(.+)$', line)
+        if m:
+            k, v = m.group(1), m.group(2).strip().strip('"')
+            try:
+                out[k] = float(v) if "." in v else int(v)
+            except ValueError:
+                out[k] = v
+    return out
+
+
+class DropiMcpClient:
+    """Async client for Dropi's official MCP server with Read-Only Lock & resource cache."""
+
+    def __init__(self, access_token: str | None = None, read_only_lock: bool = True) -> None:
+        self.access_token = access_token
+        self.read_only_lock = read_only_lock
+        self.session_id: str | None = None
+        self._resource_cache: dict[str, tuple[float, Any]] = {}
+        self._cache_ttl = 86400.0  # 24h cache for static dropi:// resources
+
+    def _headers(self) -> dict[str, str]:
+        if not self.access_token:
+            raise ValueError("No Dropi MCP access token configured.")
+        h = {
+            "Authorization": f"Bearer {self.access_token}",
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+        }
+        if self.session_id:
+            h["Mcp-Session-Id"] = self.session_id
+        return h
+
+    async def _post(self, body: dict[str, Any]) -> dict[str, Any]:
+        async with httpx.AsyncClient(timeout=25.0) as client:
+            resp = await client.post(DROPI_MCP_URL, json=body, headers=self._headers())
+            resp.raise_for_status()
+            sid = resp.headers.get("Mcp-Session-Id") or resp.headers.get("mcp-session-id")
+            if sid:
+                self.session_id = sid
+            raw = resp.text.strip()
+            if raw.startswith("{"):
+                return json.loads(raw)
+            for line in raw.splitlines():
+                if line.startswith("data:"):
+                    try:
+                        parsed = json.loads(line[5:].strip())
+                        if "result" in parsed or "error" in parsed:
+                            return parsed
+                    except json.JSONDecodeError:
+                        continue
+            return {}
+
+    async def initialize(self) -> dict[str, Any]:
+        res = await self._post({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {},
+                "clientInfo": {"name": "dropi-pilot-mcp", "version": "1.0.0"},
+            },
+        })
+        try:
+            await self._post({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        except Exception:
+            pass
+        return res.get("result", {})
+
+    async def call_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any] | None = None,
+        *,
+        confirm_write: bool = False,
+    ) -> dict[str, Any]:
+        if name == "create_order" and (self.read_only_lock and not confirm_write):
+            raise PermissionError(
+                "Escudo Read-Only activo: `create_order` bloqueado. "
+                "Desactiva el bloqueo o envía confirmación humana explícita."
+            )
+        if not self.session_id:
+            await self.initialize()
+        res = await self._post({
+            "jsonrpc": "2.0",
+            "id": int(time.time() * 1000) % 100000,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": arguments or {}},
+        })
+        if "error" in res:
+            raise RuntimeError(res["error"].get("message", "Error en Dropi MCP"))
+        content = res.get("result", {}).get("content", [])
+        text = content[0].get("text", "") if content else ""
+        return {"raw": text, "result": res.get("result", {})}
+
+    async def read_resource(self, uri: str) -> Any:
+        now = time.time()
+        cached = self._resource_cache.get(uri)
+        if cached and (now - cached[0]) < self._cache_ttl:
+            return cached[1]
+        if not self.session_id:
+            await self.initialize()
+        res = await self._post({
+            "jsonrpc": "2.0",
+            "id": int(now * 1000) % 100000,
+            "method": "resources/read",
+            "params": {"uri": uri},
+        })
+        contents = res.get("result", {}).get("contents", [])
+        self._resource_cache[uri] = (now, contents)
+        return contents

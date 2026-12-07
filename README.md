@@ -1,0 +1,30 @@
+# DropiPilot MCP
+
+**El Copiloto Operativo, Antifraude y Financiero Open-Source para Dropi MCP** *(con Dev Hub Swagger & Guías Interactivas)*.
+
+Construido para la **Hackatón Dropi 2026 (MCP)**, alineado con los 5 pilares oficiales:
+1. **Seguridad y Gobierno MCP:** OAuth2 PKCE, interruptor físico **Read-Only Lock** (bloquea `create_order` salvo confirmación humana), caché de 24h para los 4 recursos `dropi://` y parser nativo del formato **TOON**.
+2. **Radar de Efectividad & Semáforo Pre-Despacho (Anti-Devoluciones):** Cruza `get_customer_fingerprint_profile` + `quote_shipping` + tasa histórica por ciudad/transportadora antes de generar guía.
+3. **P&L Real Post-Devolución:** Cruza `list_orders` (`ENTREGADO` vs `DEVOLUCION EXITOSA`), COGS, fletes de ida/vuelta y gasto en pauta para mostrar la utilidad neta real.
+4. **Radar de Stock & Simulador de Combos:** Velocidad de venta diaria + alertas de quiebre + simulador de márgenes (*Paga 2, lleva 3*).
+5. **Dev Hub Swagger & Guías Interactivas:** Consola estilo OpenAPI/Swagger para las 11 herramientas, 4 recursos `dropi://` y el prompt `analyze_sales`.
+
+## Quickstart
+
+### Backend (FastAPI)
+```bash
+cd backend
+python -m venv .venv && .venv\Scripts\activate
+pip install -r requirements.txt
+uvicorn app.main:app --reload --port 8080
+```
+
+### Frontend (React + Vite)
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+## Licencia
+MIT

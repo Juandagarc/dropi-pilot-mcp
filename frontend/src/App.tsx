@@ -1,0 +1,284 @@
+import React, { useEffect, useState } from 'react';
+import { BookOpen, Lock, Package, ShieldCheck, TrendingUp, Unlock } from 'lucide-react';
+
+type Tab = 'pilar1' | 'pilar2' | 'pilar3' | 'pilar4' | 'pilar5';
+
+interface PreDispatchItem {
+  order_id: string;
+  status: string;
+  city: string;
+  carrier: string;
+  phone_masked: string;
+  total: number;
+  fingerprint: { buyer_type: string; risk_label: string; delivery_probability: number; return_probability: number };
+  city_delivery_rate: number;
+  semaphore: 'RED' | 'YELLOW' | 'GREEN';
+  recommendation: string;
+}
+
+export default function App() {
+  const [tab, setTab] = useState<Tab>('pilar2');
+  const [readOnlyLock, setReadOnlyLock] = useState(true);
+  const [demoMode, setDemoMode] = useState(true);
+  const [token, setToken] = useState('');
+  const [connected, setConnected] = useState(false);
+
+  const [preDispatch, setPreDispatch] = useState<PreDispatchItem[]>([]);
+  const [phoneInput, setPhoneInput] = useState('3124840195');
+  const [phoneResult, setPhoneResult] = useState<any>(null);
+  const [pnl, setPnl] = useState<any>(null);
+  const [stock, setStock] = useState<any[]>([]);
+
+  useEffect(() => {
+    fetch('/api/pilar2/pre-dispatch?demo=true').then((r) => r.json()).then((d) => setPreDispatch(d.items || [])).catch(() => {});
+    fetch('/api/pilar3/pnl?demo=true').then((r) => r.json()).then((d) => setPnl(d.pnl || null)).catch(() => {});
+    fetch('/api/pilar4/stock-combos').then((r) => r.json()).then((d) => setStock(d.items || [])).catch(() => {});
+  }, []);
+
+  const toggleLock = async () => {
+    const next = !readOnlyLock;
+    setReadOnlyLock(next);
+    await fetch('/api/security/read-only', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: next }),
+    }).catch(() => {});
+  };
+
+  const connectToken = async () => {
+    const res = await fetch('/api/auth/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ access_token: token }),
+    });
+    if (res.ok) {
+      setConnected(true);
+      setDemoMode(false);
+    }
+  };
+
+  const checkPhone = async () => {
+    const res = await fetch('/api/pilar2/check-phone', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: phoneInput }),
+    });
+    setPhoneResult(await res.json());
+  };
+
+  const card: React.CSSProperties = { background: '#111827', border: '1px solid #1f2937', borderRadius: 14, padding: 20 };
+  const pill = (sem: string): React.CSSProperties => ({
+    padding: '3px 10px',
+    borderRadius: 999,
+    fontSize: 12,
+    fontWeight: 700,
+    background: sem === 'RED' ? '#7f1d1d' : sem === 'YELLOW' ? '#78350f' : '#14532d',
+    color: sem === 'RED' ? '#fca5a5' : sem === 'YELLOW' ? '#fde68a' : '#86efac',
+  });
+
+  return (
+    <div style={{ maxWidth: 1180, margin: '0 auto', padding: '24px 18px 60px' }}>
+      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 14, marginBottom: 22 }}>
+        <div>
+          <h1 style={{ margin: 0, fontSize: 24, fontWeight: 800 }}>DropiPilot MCP</h1>
+          <p style={{ margin: '4px 0 0', fontSize: 13, color: '#94a3b8' }}>
+            Copiloto Operativo, Antifraude y Financiero Open-Source para Dropi MCP (Hackatón 2026)
+          </p>
+        </div>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={() => setDemoMode(!demoMode)}
+            style={{ padding: '8px 14px', borderRadius: 10, border: '1px solid #334155', background: demoMode ? '#1d4ed8' : '#1e293b', color: '#fff', fontWeight: 600, cursor: 'pointer', fontSize: 12 }}
+          >
+            {demoMode ? 'Modo Demo Activo' : 'Modo Cuenta Real'}
+          </button>
+          <button
+            type="button"
+            onClick={toggleLock}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 14px', borderRadius: 10, border: '1px solid #334155', background: readOnlyLock ? '#065f46' : '#991b1b', color: '#fff', fontWeight: 700, cursor: 'pointer', fontSize: 12 }}
+          >
+            {readOnlyLock ? <Lock size={14} /> : <Unlock size={14} />}
+            {readOnlyLock ? 'Read-Only Lock: ON (create_order bloqueado)' : 'Read-Only Lock: OFF'}
+          </button>
+        </div>
+      </header>
+
+      <nav style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 20 }}>
+        {[
+          ['pilar1', '1. Seguridad & OAuth2', ShieldCheck],
+          ['pilar2', '2. Semáforo Pre-Despacho', ShieldCheck],
+          ['pilar3', '3. P&L Real Post-Devolución', TrendingUp],
+          ['pilar4', '4. Stock & Combos', Package],
+          ['pilar5', '5. Swagger & Guías', BookOpen],
+        ].map(([id, label, Icon]: any) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setTab(id)}
+            style={{
+              display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 14px', borderRadius: 10,
+              border: '1px solid #1f2937', cursor: 'pointer', fontSize: 13, fontWeight: 600,
+              background: tab === id ? '#2563eb' : '#111827', color: tab === id ? '#fff' : '#cbd5e1',
+            }}
+          >
+            <Icon size={15} /> {label}
+          </button>
+        ))}
+      </nav>
+
+      {tab === 'pilar1' && (
+        <div style={card}>
+          <h2 style={{ marginTop: 0 }}>Pilar 1 · Conexión Segura OAuth2 PKCE + Escudo `create_order`</h2>
+          <p style={{ color: '#94a3b8', fontSize: 14 }}>
+            Conecta tu cuenta oficial de <code>https://mcp.dropi.co/mcp</code>. El interruptor <strong>Read-Only Lock</strong> impide crear envíos reales accidentalmente.
+          </p>
+          <div style={{ display: 'flex', gap: 10, marginTop: 14, flexWrap: 'wrap' }}>
+            <input
+              type="password"
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+              placeholder="Pega tu Bearer Token OAuth2 de Dropi MCP..."
+              style={{ flex: 1, minWidth: 260, padding: '10px 12px', borderRadius: 8, border: '1px solid #334155', background: '#0b1120', color: '#fff' }}
+            />
+            <button type="button" onClick={connectToken} style={{ padding: '10px 18px', borderRadius: 8, border: 'none', background: '#2563eb', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>
+              {connected ? 'Conectado ✓' : 'Conectar en Vivo'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {tab === 'pilar2' && (
+        <div style={{ display: 'grid', gap: 16 }}>
+          <div style={card}>
+            <h2 style={{ marginTop: 0 }}>Pilar 2 · Semáforo Pre-Despacho (Anti-Devoluciones)</h2>
+            <p style={{ color: '#94a3b8', fontSize: 13 }}>
+              Cruza en vivo <code>get_customer_fingerprint_profile</code> + tasa histórica por ciudad/transportadora antes de generar guía.
+            </p>
+            <div style={{ display: 'flex', gap: 10, marginTop: 12, flexWrap: 'wrap' }}>
+              <input
+                value={phoneInput}
+                onChange={(e) => setPhoneInput(e.target.value)}
+                placeholder="Celular del comprador (ej. 3124840195)"
+                style={{ padding: '9px 12px', borderRadius: 8, border: '1px solid #334155', background: '#0b1120', color: '#fff', width: 240 }}
+              />
+              <button type="button" onClick={checkPhone} style={{ padding: '9px 16px', borderRadius: 8, border: 'none', background: '#16a34a', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>
+                Consultar Huella
+              </button>
+            </div>
+            {phoneResult && (
+              <div style={{ marginTop: 14, padding: 12, borderRadius: 10, background: '#0b1120', border: '1px solid #1f2937', fontSize: 13 }}>
+                <span style={pill(phoneResult.semaphore)}>{phoneResult.semaphore}</span>{' '}
+                <strong>{phoneResult.phone}</strong> — {phoneResult.recommendation}
+              </div>
+            )}
+          </div>
+
+          <div style={card}>
+            <h3 style={{ marginTop: 0 }}>Órdenes recientes evaluadas</h3>
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                <thead>
+                  <tr style={{ borderBottom: '1px solid #1f2937', color: '#94a3b8', textAlign: 'left' }}>
+                    <th style={{ padding: 8 }}>Pedido</th>
+                    <th style={{ padding: 8 }}>Ciudad · Transp.</th>
+                    <th style={{ padding: 8 }}>Huella Dropi</th>
+                    <th style={{ padding: 8 }}>Semáforo</th>
+                    <th style={{ padding: 8 }}>Acción Recomendada</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {preDispatch.map((it) => (
+                    <tr key={it.order_id} style={{ borderBottom: '1px solid #1f2937' }}>
+                      <td style={{ padding: 8, fontWeight: 700 }}>#{it.order_id} ({it.status})</td>
+                      <td style={{ padding: 8 }}>{it.city} · {it.carrier}</td>
+                      <td style={{ padding: 8 }}>Entrega {it.fingerprint.delivery_probability}% / Dev {it.fingerprint.return_probability}%</td>
+                      <td style={{ padding: 8 }}><span style={pill(it.semaphore)}>{it.semaphore}</span></td>
+                      <td style={{ padding: 8, color: '#cbd5e1' }}>{it.recommendation}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tab === 'pilar3' && pnl && (
+        <div style={card}>
+          <h2 style={{ marginTop: 0 }}>Pilar 3 · P&L Real Post-Devolución ({pnl.period})</h2>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12, marginTop: 14 }}>
+            <div style={{ padding: 14, borderRadius: 10, background: '#0b1120' }}>
+              <div style={{ fontSize: 12, color: '#94a3b8' }}>Efectividad Real</div>
+              <div style={{ fontSize: 22, fontWeight: 800, color: '#4ade80' }}>{pnl.effectiveness_pct}%</div>
+            </div>
+            <div style={{ padding: 14, borderRadius: 10, background: '#0b1120' }}>
+              <div style={{ fontSize: 12, color: '#94a3b8' }}>Utilidad Neta Real</div>
+              <div style={{ fontSize: 22, fontWeight: 800, color: '#60a5fa' }}>${pnl.net_profit_cop.toLocaleString()} COP</div>
+            </div>
+            <div style={{ padding: 14, borderRadius: 10, background: '#0b1120' }}>
+              <div style={{ fontSize: 12, color: '#94a3b8' }}>ROAS en Meta Ads</div>
+              <div style={{ fontSize: 22, fontWeight: 800 }}>{pnl.roas_ads}x</div>
+            </div>
+            <div style={{ padding: 14, borderRadius: 10, background: '#0b1120' }}>
+              <div style={{ fontSize: 12, color: '#94a3b8' }}>Margen Neto Real</div>
+              <div style={{ fontSize: 22, fontWeight: 800 }}>{pnl.real_net_margin_pct}%</div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tab === 'pilar4' && (
+        <div style={card}>
+          <h2 style={{ marginTop: 0 }}>Pilar 4 · Radar de Stock y Combos Rentables</h2>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+            <thead>
+              <tr style={{ borderBottom: '1px solid #1f2937', color: '#94a3b8', textAlign: 'left' }}>
+                <th style={{ padding: 8 }}>Producto</th>
+                <th style={{ padding: 8 }}>Stock</th>
+                <th style={{ padding: 8 }}>Velocidad/día</th>
+                <th style={{ padding: 8 }}>Días restantes</th>
+                <th style={{ padding: 8 }}>Estado</th>
+              </tr>
+            </thead>
+            <tbody>
+              {stock.map((s) => (
+                <tr key={s.id} style={{ borderBottom: '1px solid #1f2937' }}>
+                  <td style={{ padding: 8, fontWeight: 700 }}>{s.name}</td>
+                  <td style={{ padding: 8 }}>{s.stock}</td>
+                  <td style={{ padding: 8 }}>{s.daily_velocity}</td>
+                  <td style={{ padding: 8 }}>{s.days_left} días</td>
+                  <td style={{ padding: 8 }}><span style={pill(s.status === 'CRITICAL' ? 'RED' : s.status === 'LOW_STOCK' ? 'YELLOW' : 'GREEN')}>{s.status}</span></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {tab === 'pilar5' && (
+        <div style={card}>
+          <h2 style={{ marginTop: 0 }}>Pilar 5 · Dev Hub Swagger & Guías Interactivas</h2>
+          <p style={{ color: '#94a3b8', fontSize: 14 }}>
+            Endpoint oficial: <code>https://mcp.dropi.co/mcp</code> · Protocolo: <code>MCP Streamable HTTP (2025-03-26)</code> · 11 herramientas + 4 recursos <code>dropi://</code> + prompt <code>analyze_sales</code>.
+          </p>
+          <pre style={{ background: '#020617', padding: 14, borderRadius: 10, overflowX: 'auto', fontSize: 12, color: '#a5f3fc' }}>
+{`POST https://mcp.dropi.co/mcp
+Authorization: Bearer <OAUTH_ACCESS_TOKEN>
+Mcp-Session-Id: <SESSION_ID>
+
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "tools/call",
+  "params": {
+    "name": "get_customer_fingerprint_profile",
+    "arguments": { "phone": "3124840195" }
+  }
+}`}
+          </pre>
+        </div>
+      )}
+    </div>
+  );
+}
