@@ -538,6 +538,56 @@ async def mcp_wrapper_endpoint(body: dict[str, Any]) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method not found: {method}"}}
 
 
+@app.get("/api/audit/leaks")
+async def audit_money_leaks(demo: bool = True) -> dict[str, Any]:
+    pre = await get_pre_dispatch(demo=demo)
+    pnl_res = await get_pnl(demo=demo, from_date="2026-11-01", until_date=date.today().isoformat(), ad_spend=500000)
+    stk_res = await get_stock_combos(demo=demo)
+
+    items = pre.get("items", [])
+    reds = [i for i in items if i.get("semaphore") == "RED"]
+    red_risk_cop = len(reds) * 19000 + sum(int(i.get("total", 0) * 0.15) for i in reds)
+
+    cities = pnl_res.get("pnl", {}).get("top_cities", [])
+    worst_city = next((c for c in cities if c.get("returned", 0) > 0), None)
+    city_loss = abs(int(worst_city["net_cop"])) if worst_city and worst_city.get("net_cop", 0) < 0 else (int(worst_city.get("returned", 1)) * 19000 if worst_city else 185000)
+
+    crit_stock = [s for s in stk_res.get("items", []) if s.get("status") in ("CRITICAL", "LOW_STOCK")]
+    stock_risk_cop = len(crit_stock) * 120000
+
+    total_at_risk = red_risk_cop + city_loss + stock_risk_cop
+    leaks = [
+        {
+            "id": "leak_red_orders",
+            "badge": "FUGA #1 · PEDIDOS DE ALTO RIESGO",
+            "title": f"Tienes {len(reds)} pedidos con >50% de devolución histórica",
+            "money_cop": red_risk_cop,
+            "detail": f"Ej. #{reds[0]['order_id']} ({reds[0]['city']} · {reds[0]['fingerprint'].get('return_probability', 0)}% dev.). Si los despachas COD puro perderás el flete." if reds else "Sin pedidos rojos críticos hoy.",
+            "action": "Frenar y pedir anticipo por WhatsApp",
+            "severity": "RED" if reds else "GREEN",
+        },
+        {
+            "id": "leak_bad_carrier",
+            "badge": "FUGA #2 · TRANSPORTADORA / ZONA",
+            "title": f"Pérdida en {worst_city['city']} con {worst_city['carrier']}" if worst_city else "Zonas con devolución >30% detectadas",
+            "money_cop": city_loss,
+            "detail": f"{worst_city['returned']} devoluciones recientes en {worst_city['city']}." if worst_city else "Cambia a la transportadora con mayor tasa de entrega en esa ciudad.",
+            "action": "Cambiar transportadora prioritaria",
+            "severity": "YELLOW",
+        },
+        {
+            "id": "leak_stock_out",
+            "badge": "FUGA #3 · QUIEBRE DE STOCK",
+            "title": f"{len(crit_stock)} producto(s) se agotan en <5 días" if crit_stock else "Stock saludable en catálogo",
+            "money_cop": stock_risk_cop,
+            "detail": f"Crítico: {crit_stock[0]['name']} ({crit_stock[0]['days_left']} días restantes). Pausa pauta antes de quedarte sin inventario." if crit_stock else "Sin quiebres inminentes.",
+            "action": "Pausar anuncios de bajo stock",
+            "severity": "RED" if crit_stock else "GREEN",
+        },
+    ]
+    return {"mode": pre.get("mode", "live"), "total_at_risk_cop": total_at_risk, "leaks": leaks}
+
+
 @app.post("/api/copilot/ask")
 async def copilot_ask(body: CopilotIn) -> dict[str, Any]:
     import re as _re

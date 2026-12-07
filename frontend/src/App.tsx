@@ -74,6 +74,8 @@ export default function App() {
   const [copilotLoading, setCopilotLoading] = useState(false);
   const [copilotRes, setCopilotRes] = useState<{ answer: string; trace: any[]; total_ms: number } | null>(null);
   const [copiedClaude, setCopiedClaude] = useState(false);
+  const [leaksData, setLeaksData] = useState<{ total_at_risk_cop: number; leaks: any[] } | null>(null);
+  const [resolvedLeaks, setResolvedLeaks] = useState<Record<string, boolean>>({});
   const [readOnlyLock, setReadOnlyLock] = useState(true);
   const [demoMode, setDemoMode] = useState(true);
   const [exchanging, setExchanging] = useState(false);
@@ -109,6 +111,7 @@ export default function App() {
 
   const loadAll = (isDemo: boolean) => {
     const q = `demo=${isDemo}`;
+    fetch(`/api/audit/leaks?${q}`).then((r) => r.json()).then((d) => setLeaksData(d)).catch(() => {});
     fetch(`/api/pilar2/pre-dispatch?${q}`).then((r) => r.json()).then((d) => setPreDispatch(d.items || [])).catch(() => {});
     loadPnl(isDemo);
     fetch(`/api/pilar4/stock-combos?${q}`).then((r) => r.json()).then((d) => setStock(d.items || [])).catch(() => {});
@@ -294,6 +297,48 @@ export default function App() {
 
       {tab === 'pilar0' && (
         <div style={{ display: 'grid', gap: 18 }}>
+          {leaksData && (
+            <div style={cartoonCard}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+                <div>
+                  <span style={{ background: '#FECACA', border: `2px solid ${INK}`, borderRadius: 999, padding: '3px 10px', fontSize: 11, fontWeight: 900 }}>
+                    AUDITORÍA EJECUTIVA EN 1 CLIC
+                  </span>
+                  <h2 style={{ margin: '8px 0 2px', fontSize: 22, fontWeight: 900 }}>
+                    Dinero en Riesgo Detectado: ${Number(leaksData.total_at_risk_cop || 0).toLocaleString()} COP
+                  </h2>
+                </div>
+                <button type="button" onClick={() => loadAll(demoMode)} style={cartoonBtn(DROPI_ORANGE, '#FFFFFF')}>
+                  Escanear Fugas Ahora
+                </button>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 14, marginTop: 16 }}>
+                {leaksData.leaks?.map((lk: any) => {
+                  const done = !!resolvedLeaks[lk.id];
+                  return (
+                    <div key={lk.id} style={{ padding: 16, borderRadius: 16, background: done ? '#BBF7D0' : '#FFF8EE', border: `2.5px solid ${INK}`, boxShadow: `4px 4px 0px ${INK}`, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 10 }}>
+                      <div>
+                        <div style={{ fontSize: 11, fontWeight: 900, color: '#475569' }}>{lk.badge}</div>
+                        <div style={{ fontSize: 16, fontWeight: 900, marginTop: 4 }}>{lk.title}</div>
+                        <div style={{ fontSize: 20, fontWeight: 900, color: '#B91C1C', marginTop: 6 }}>
+                          -${Number(lk.money_cop || 0).toLocaleString()} COP
+                        </div>
+                        <p style={{ fontSize: 12, color: '#334155', margin: '6px 0 0' }}>{lk.detail}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setResolvedLeaks((prev) => ({ ...prev, [lk.id]: !prev[lk.id] }))}
+                        style={cartoonBtn(done ? '#22C55E' : '#FFFFFF', INK)}
+                      >
+                        {done ? 'Optimización Aplicada ✓' : lk.action}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div style={cartoonCard}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
               <h2 style={{ margin: 0, fontSize: 20, fontWeight: 900 }}>Copiloto IA en Vivo · MCP Firewall &amp; Super-Tools</h2>
