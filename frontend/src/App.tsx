@@ -56,7 +56,7 @@ const pill = (sem: string): React.CSSProperties => ({
 
 const TOOL_DEFAULTS: Record<string, string> = {
   list_orders: '{\n  "from": "2026-12-01",\n  "until": "2026-12-07",\n  "start": 0,\n  "result_number": 20\n}',
-  get_order: '{\n  "order_id": "99758305"\n}',
+  get_order: '{\n  "id": "99758305"\n}',
   get_customer_fingerprint_profile: '{\n  "phone": "3124840195"\n}',
   quote_shipping: '{\n  "city_id": 11001,\n  "with_collection": true,\n  "products": [{ "id": 123456, "quantity": 1 }]\n}',
   search_cities: '{\n  "query": "Medellín"\n}',
