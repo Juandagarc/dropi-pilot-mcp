@@ -1,10 +1,12 @@
 """DropiPilot MCP — FastAPI Backend."""
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from app.demo_data import DEMO_PNL, DEMO_PRE_DISPATCH, DEMO_STOCK_COMBOS
@@ -159,3 +161,8 @@ async def swagger_call(body: ToolCallIn) -> dict[str, Any]:
 @app.get("/api/resources")
 async def list_static_resources() -> dict[str, Any]:
     return {"resources": list(STATIC_RESOURCES)}
+
+
+_STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+if _STATIC_DIR.is_dir():
+    app.mount("/", StaticFiles(directory=str(_STATIC_DIR), html=True), name="spa")
