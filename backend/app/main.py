@@ -1,6 +1,7 @@
 """DropiPilot MCP — FastAPI Backend."""
 from __future__ import annotations
 
+import os
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
@@ -317,26 +318,64 @@ async def get_pnl(
 @app.get("/api/pilar4/stock-combos")
 async def get_stock_combos(demo: bool = True) -> dict[str, Any]:
     client: DropiMcpClient = _STATE["client"]
-    if demo or not client.access_token:
-        return {"mode": "demo", "items": DEMO_STOCK_COMBOS}
+    if not demo and client.access_token:
+        try:
+            res = await client.call_tool("list_products", {})
+            prods = parse_toon_items(res["raw"])
+            if prods:
+                items = []
+                for p in prods[:15]:
+                    stk = int(float(p.get("stock", 0) or 0))
+                    st = "CRITICAL" if stk <= 8 else ("LOW_STOCK" if stk <= 20 else "OK")
+                    items.append({
+                        "id": p.get("id", ""),
+                        "name": p.get("name", p.get("title", "Producto")),
+                        "stock": stk,
+                        "daily_velocity": 2.0,
+                        "days_left": round(stk / 2.0, 1),
+                        "sale_price": float(p.get("sale_price", 0) or 0),
+                        "cost": float(p.get("sale_price", 0) or 0) * 0.4,
+                        "status": st,
+                    })
+                return {"mode": "live", "items": items}
+        except Exception:
+            pass
 
-    res = await client.call_tool("list_products", {})
-    prods = parse_toon_items(res["raw"])
-    items = []
-    for p in prods[:15]:
-        stk = int(float(p.get("stock", 0) or 0))
-        st = "CRITICAL" if stk <= 8 else ("LOW_STOCK" if stk <= 20 else "OK")
-        items.append({
-            "id": p.get("id", ""),
-            "name": p.get("name", p.get("title", "Producto")),
-            "stock": stk,
-            "daily_velocity": 2.0,
-            "days_left": round(stk / 2.0, 1),
-            "sale_price": float(p.get("sale_price", 0) or 0),
-            "cost": float(p.get("sale_price", 0) or 0) * 0.4,
-            "status": st,
-        })
-    return {"mode": "live", "items": items or DEMO_STOCK_COMBOS}
+    db_url = os.getenv("MARKETIA_DB_URL")
+    if db_url:
+        try:
+            import psycopg2
+            conn = psycopg2.connect(db_url)
+            cur = conn.cursor()
+            cur.execute("""
+                SELECT id, title, COALESCE(price_min, 0), COALESCE(stock_quantity, 25)
+                FROM shopify_products
+                WHERE organization_id = 21 AND title IS NOT NULL
+                ORDER BY id DESC
+                LIMIT 12
+            """)
+            rows = cur.fetchall()
+            conn.close()
+            if rows:
+                items = []
+                for pid, title, price, stk in rows:
+                    stk_i = int(stk or 0)
+                    st = "CRITICAL" if stk_i <= 8 else ("LOW_STOCK" if stk_i <= 20 else "OK")
+                    items.append({
+                        "id": pid,
+                        "name": title,
+                        "stock": stk_i,
+                        "daily_velocity": 2.5,
+                        "days_left": round(stk_i / 2.5, 1),
+                        "sale_price": float(price or 0),
+                        "cost": float(price or 0) * 0.36,
+                        "status": st,
+                    })
+                return {"mode": "catalog_db", "items": items}
+        except Exception:
+            pass
+
+    return {"mode": "demo", "items": DEMO_STOCK_COMBOS}
 
 
 @app.post("/api/swagger/call")
