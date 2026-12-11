@@ -1049,7 +1049,7 @@ export default function App() {
           get_customer_fingerprint_profile: 'Huella digital del comprador por celular (probabilidad de entrega y devolución).',
           quote_shipping: 'Cotiza flete contraentrega por ciudad y productos.',
           search_cities: 'Busca ciudades por nombre en Dropi.',
-          list_products: '⚠️ Solo habilitada para cuentas Proveedor; únicamente lista productos propios del proveedor (no el catálogo global de Dropi).',
+          list_products: 'Lista productos del catálogo de Dropi (precio proveedor, precio sugerido, stock, categoría e imagen; requiere permiso de catálogo en la cuenta).',
           list_carriers: 'Lista transportadoras disponibles en Dropi.',
           list_departments: 'Lista departamentos/estados soportados.',
           list_statuses: 'Catálogo oficial de estados de pedido.',
