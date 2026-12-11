@@ -491,10 +491,14 @@ async def get_opportunities(demo: bool = True) -> dict[str, Any]:
         car = o.get("shipping_company", "N/A") or "N/A"
         key = f"{city} · {car}"
         if key not in seg_map:
-            seg_map[key] = {"segment": key, "delivered": 0, "returned": 0, "in_process": 0, "total_sum": 0.0, "count": 0}
+            seg_map[key] = {"segment": key, "delivered": 0, "returned": 0, "in_process": 0, "total_sum": 0.0, "freight_sum": 0.0, "freight_cnt": 0, "count": 0}
         st = o.get("status", "").upper()
         seg_map[key]["count"] += 1
         seg_map[key]["total_sum"] += float(o.get("total", 0) or 0)
+        fr = float(o.get("shipping_amount", 0) or o.get("shipping_cost", 0) or o.get("freight", 0) or 0)
+        if fr > 0:
+            seg_map[key]["freight_sum"] += fr
+            seg_map[key]["freight_cnt"] += 1
         if st == "ENTREGADO":
             seg_map[key]["delivered"] += 1
         elif st == "DEVOLUCION EXITOSA":
@@ -506,13 +510,25 @@ async def get_opportunities(demo: bool = True) -> dict[str, Any]:
     for v in seg_map.values():
         fin = v["delivered"] + v["returned"]
         rate = round((v["delivered"] / fin * 100), 1) if fin > 0 else 100.0
-        verdict = "ESCALAR 🚀" if (fin >= 2 and rate >= 85) else ("EVITAR 🛑" if (fin >= 2 and rate < 70) else "MONITOREAR")
+        avg_ticket = round(v["total_sum"] / v["count"]) if v["count"] else 0
+        avg_freight = round(v["freight_sum"] / v["freight_cnt"]) if v["freight_cnt"] else 0
+        freight_pct = round((avg_freight / avg_ticket * 100), 1) if (avg_ticket > 0 and avg_freight > 0) else 0.0
+        if fin >= 2 and rate < 70:
+            verdict = "EVITAR 🛑"
+        elif freight_pct > 25:
+            verdict = "FLETE ALTO ⚠️"
+        elif fin >= 2 and rate >= 85:
+            verdict = "ESCALAR 🚀"
+        else:
+            verdict = "MONITOREAR"
         opps.append({
             "segment": v["segment"],
             "delivered": v["delivered"],
             "returned": v["returned"],
             "delivery_rate": rate,
-            "avg_ticket": round(v["total_sum"] / v["count"]) if v["count"] else 0,
+            "avg_ticket": avg_ticket,
+            "avg_freight": avg_freight,
+            "freight_pct": freight_pct,
             "verdict": verdict,
         })
     opps.sort(key=lambda x: (x["delivered"], x["delivery_rate"]), reverse=True)

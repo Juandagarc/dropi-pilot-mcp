@@ -969,6 +969,7 @@ export default function App() {
                       <th style={{ padding: 10 }}>Devueltos</th>
                       <th style={{ padding: 10 }}>Tasa Entrega</th>
                       <th style={{ padding: 10 }}>Ticket Prom.</th>
+                      <th style={{ padding: 10 }}>Flete Prom.</th>
                       <th style={{ padding: 10 }}>Veredicto</th>
                     </tr>
                   </thead>
@@ -980,7 +981,10 @@ export default function App() {
                         <td style={{ padding: 10 }}>{op.returned}</td>
                         <td style={{ padding: 10, fontWeight: 800 }}>{op.delivery_rate}%</td>
                         <td style={{ padding: 10 }}>${Number(op.avg_ticket || 0).toLocaleString()}</td>
-                        <td style={{ padding: 10 }}><span style={pill(op.verdict.includes('EVITAR') ? 'RED' : op.verdict.includes('ESCALAR') ? 'GREEN' : 'YELLOW')}>{op.verdict}</span></td>
+                        <td style={{ padding: 10, fontWeight: 700, color: (op.freight_pct || 0) > 25 ? '#DC2626' : '#0F172A' }}>
+                          {op.avg_freight ? `$${Number(op.avg_freight).toLocaleString()} (${op.freight_pct}%)` : '—'}
+                        </td>
+                        <td style={{ padding: 10 }}><span style={pill(op.verdict.includes('EVITAR') || op.verdict.includes('FLETE') ? 'RED' : op.verdict.includes('ESCALAR') ? 'GREEN' : 'YELLOW')}>{op.verdict}</span></td>
                       </tr>
                     ))}
                   </tbody>
