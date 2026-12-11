@@ -486,21 +486,23 @@ async def get_opportunities(demo: bool = True) -> dict[str, Any]:
     frm_d = until_d - timedelta(days=29)
     res = await client.call_tool("list_orders", {"from": frm_d.isoformat(), "until": until_d.isoformat(), "start": 0, "result_number": 100})
     orders = parse_toon_items(res["raw"])
-    # Enrich orders missing freight via get_order in parallel (bounded to first 25)
-    async def _enrich_freight(o: dict[str, Any]) -> None:
-        fr = float(o.get("shipping_amount", 0) or o.get("shipping_cost", 0) or o.get("freight", 0) or 0)
-        if fr > 0 or not o.get("id"):
-            return
-        try:
-            od = await client.call_tool("get_order", {"order_id": str(o["id"])})
-            kv = parse_toon_kv(od["raw"])
-            fr_val = float(kv.get("shipping_amount", 0) or kv.get("shipping_cost", 0) or kv.get("freight", 0) or 0)
-            if fr_val > 0:
-                o["shipping_amount"] = fr_val
-        except Exception:
-            pass
-
-    await asyncio.gather(*[_enrich_freight(o) for o in orders[:25]], return_exceptions=True)
+    # Fetch real global average freight from calculate_pnl (last 30 days)
+    global_avg_freight = 0
+    try:
+        from datetime import datetime, timedelta
+        end_d = datetime.utcnow().date()
+        start_d = end_d - timedelta(days=30)
+        pnl_res = await client.call_tool("calculate_pnl", {
+            "start_date": start_d.isoformat(),
+            "end_date": end_d.isoformat(),
+        })
+        pnl_kv = parse_toon_kv(pnl_res["raw"])
+        ship_tot = float(pnl_kv.get("total_shipping", 0) or pnl_kv.get("shipping_cost", 0) or pnl_kv.get("shipping", 0) or 0)
+        ord_cnt = int(float(pnl_kv.get("total_orders", 0) or pnl_kv.get("orders_count", 0) or len(orders) or 1))
+        if ship_tot > 0 and ord_cnt > 0:
+            global_avg_freight = round(ship_tot / ord_cnt)
+    except Exception:
+        pass
 
     seg_map: dict[str, dict[str, Any]] = {}
     for o in orders:
@@ -528,7 +530,7 @@ async def get_opportunities(demo: bool = True) -> dict[str, Any]:
         fin = v["delivered"] + v["returned"]
         rate = round((v["delivered"] / fin * 100), 1) if fin > 0 else 100.0
         avg_ticket = round(v["total_sum"] / v["count"]) if v["count"] else 0
-        avg_freight = round(v["freight_sum"] / v["freight_cnt"]) if v["freight_cnt"] else 0
+        avg_freight = round(v["freight_sum"] / v["freight_cnt"]) if v["freight_cnt"] else global_avg_freight
         freight_pct = round((avg_freight / avg_ticket * 100), 1) if (avg_ticket > 0 and avg_freight > 0) else 0.0
         if fin >= 2 and rate < 70:
             verdict = "Pausar Ruta 🛑"
