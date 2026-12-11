@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { BookOpen, Bot, Check, Copy, Lock, Package, Rocket, ShieldCheck, TrendingUp, Unlock, Volume2 } from 'lucide-react';
+import { BookOpen, Bot, Check, ClipboardList, Copy, Lock, Package, Rocket, ShieldCheck, TrendingUp, Unlock, Volume2 } from 'lucide-react';
 
-type Tab = 'pilar0' | 'pilar1' | 'pilar2' | 'pilar3' | 'pilar4' | 'pilar5';
+type Tab = 'pilar0' | 'orders' | 'pilar1' | 'pilar2' | 'pilar3' | 'pilar4' | 'pilar5';
 
 interface PreDispatchItem {
   order_id: string;
@@ -105,6 +105,12 @@ export default function App() {
   const [swaggerOut, setSwaggerOut] = useState('');
   const [copied, setCopied] = useState(false);
 
+  const [orders, setOrders] = useState<any[]>([]);
+  const [orderSearch, setOrderSearch] = useState('');
+  const [orderStatusFilter, setOrderStatusFilter] = useState('TODOS');
+  const [selectedOrder, setSelectedOrder] = useState<{ order_id: string; raw: string } | null>(null);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+
   const loadPnl = (isDemo: boolean) => {
     fetch(`/api/pilar3/pnl?demo=${isDemo}&from_date=${fromDate}&until_date=${untilDate}&ad_spend=${Number(adSpend) || 0}`)
       .then((r) => r.json())
@@ -115,6 +121,7 @@ export default function App() {
   const loadAll = (isDemo: boolean) => {
     const q = `demo=${isDemo}`;
     fetch(`/api/audit/leaks?${q}`).then((r) => r.json()).then((d) => setLeaksData(d)).catch(() => {});
+    fetch(`/api/orders?${q}`).then((r) => r.json()).then((d) => setOrders(d.items || [])).catch(() => {});
     fetch(`/api/pilar2/pre-dispatch?${q}`).then((r) => r.json()).then((d) => setPreDispatch(d.items || [])).catch(() => {});
     loadPnl(isDemo);
     fetch(`/api/pilar4/stock-combos?${q}`).then((r) => r.json()).then((d) => {
@@ -278,6 +285,7 @@ export default function App() {
       <nav style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 22 }}>
         {[
           ['pilar0', '0. Copiloto IA (En Vivo)', Bot],
+          ['orders', 'Pedidos (Contraentrega)', ClipboardList],
           ['pilar1', '1. Seguridad & OAuth2', ShieldCheck],
           ['pilar2', '2. Semáforo Pre-Despacho', ShieldCheck],
           ['pilar3', '3. P&L Real', TrendingUp],
@@ -403,6 +411,121 @@ export default function App() {
                   ))}
                 </div>
               </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === 'orders' && (
+        <div style={{ display: 'grid', gap: 18 }}>
+          <div style={cartoonCard}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: 20, fontWeight: 900 }}>Pedidos Contraentrega ({orders.length})</h2>
+                <p style={{ margin: '4px 0 0', fontSize: 13, color: '#475569' }}>
+                  Vista estilo Marketia con estado, guía, ciudad, transportadora y detalle completo en vivo desde Dropi MCP.
+                </p>
+              </div>
+              <input
+                value={orderSearch}
+                onChange={(e) => setOrderSearch(e.target.value)}
+                placeholder="Buscar por #pedido, cliente, celular o ciudad..."
+                style={{ padding: '9px 14px', borderRadius: 12, border: `2.5px solid ${INK}`, background: '#FFF8EE', width: 290, maxWidth: '100%', fontWeight: 600 }}
+              />
+            </div>
+
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 14 }}>
+              {['TODOS', 'PENDIENTE', 'EN REPARTO', 'NOVEDAD', 'ENTREGADO', 'DEVOLUCION'].map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setOrderStatusFilter(st)}
+                  style={cartoonBtn(orderStatusFilter === st ? '#FDE047' : '#FFF8EE', INK)}
+                >
+                  {st}
+                </button>
+              ))}
+            </div>
+
+            <div style={{ overflowX: 'auto', marginTop: 16, maxHeight: 480, overflowY: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                <thead>
+                  <tr style={{ borderBottom: `2.5px solid ${INK}`, textAlign: 'left' }}>
+                    <th style={{ padding: 10 }}>Pedido</th>
+                    <th style={{ padding: 10 }}>Estado</th>
+                    <th style={{ padding: 10 }}>Cliente · Celular</th>
+                    <th style={{ padding: 10 }}>Ciudad · Transp.</th>
+                    <th style={{ padding: 10 }}>Recaudo</th>
+                    <th style={{ padding: 10 }}>Guía</th>
+                    <th style={{ padding: 10 }}>Acción</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {orders
+                    .filter((o) => {
+                      const st = String(o.status || '').toUpperCase();
+                      if (orderStatusFilter !== 'TODOS' && !st.includes(orderStatusFilter)) return false;
+                      const q = orderSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return `${o.order_id} ${o.customer_name} ${o.customer_phone} ${o.city} ${o.shipping_company}`.toLowerCase().includes(q);
+                    })
+                    .map((o) => {
+                      const st = String(o.status || '').toUpperCase();
+                      const sem = st.includes('DEVOLUCION') || st.includes('NOVEDAD') ? 'RED' : st === 'ENTREGADO' ? 'GREEN' : 'YELLOW';
+                      return (
+                        <tr key={o.order_id} style={{ borderBottom: '1.5px solid #E2E8F0' }}>
+                          <td style={{ padding: 10, fontWeight: 800 }}>
+                            #{o.order_id}
+                            <div style={{ fontSize: 11, color: '#64748B', fontWeight: 600 }}>{String(o.created_at || '').slice(0, 10)}</div>
+                          </td>
+                          <td style={{ padding: 10 }}><span style={pill(sem)}>{o.status}</span></td>
+                          <td style={{ padding: 10 }}>
+                            <div style={{ fontWeight: 700 }}>{o.customer_name || '—'}</div>
+                            <div style={{ fontSize: 11, color: '#475569' }}>{o.customer_phone || '—'}</div>
+                          </td>
+                          <td style={{ padding: 10 }}>
+                            <div>{o.city || '—'}</div>
+                            <div style={{ fontSize: 11, color: '#64748B' }}>{o.shipping_company || '—'}</div>
+                          </td>
+                          <td style={{ padding: 10, fontWeight: 800 }}>
+                            ${Number(o.total || 0).toLocaleString()}
+                            <div style={{ fontSize: 10, color: '#64748B' }}>{o.rate_type || 'COD'}</div>
+                          </td>
+                          <td style={{ padding: 10, fontFamily: 'monospace', fontSize: 12 }}>{o.tracking_code || '—'}</td>
+                          <td style={{ padding: 10 }}>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                setLoadingDetail(true);
+                                try {
+                                  const r = await fetch(`/api/orders/${o.order_id}?demo=${demoMode}`);
+                                  setSelectedOrder(await r.json());
+                                } finally {
+                                  setLoadingDetail(false);
+                                }
+                              }}
+                              style={cartoonBtn('#38BDF8', INK)}
+                            >
+                              {loadingDetail ? '...' : 'Ver Detalle'}
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {selectedOrder && (
+            <div style={cartoonCard}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <h3 style={{ margin: 0, fontWeight: 900 }}>Detalle del Pedido #{selectedOrder.order_id}</h3>
+                <button type="button" onClick={() => setSelectedOrder(null)} style={cartoonBtn('#FFFFFF', INK)}>Cerrar ✕</button>
+              </div>
+              <pre style={{ marginTop: 12, background: '#0F172A', padding: 14, borderRadius: 14, border: `2.5px solid ${INK}`, color: '#86EFAC', overflowX: 'auto', fontSize: 12 }}>
+                {selectedOrder.raw}
+              </pre>
             </div>
           )}
         </div>

@@ -194,6 +194,68 @@ async def toggle_read_only(body: ReadOnlyIn) -> dict[str, bool]:
     return {"read_only_lock": body.enabled}
 
 
+@app.get("/api/orders")
+async def list_all_orders(
+    demo: bool = True,
+    from_date: str | None = None,
+    until_date: str | None = None,
+) -> dict[str, Any]:
+    client: DropiMcpClient = _STATE["client"]
+    if demo or not client.access_token:
+        return {
+            "mode": "demo",
+            "items": [
+                {
+                    "order_id": d["order_id"],
+                    "status": d["status"],
+                    "customer_name": "Cliente Demo",
+                    "customer_phone": d["phone_masked"],
+                    "city": d["city"],
+                    "shipping_company": d["carrier"],
+                    "rate_type": "CON RECAUDO",
+                    "total": d["total"],
+                    "tracking_code": "V4003431869" if d["status"] != "PENDIENTE" else "",
+                    "created_at": "2026-12-05T14:20:00",
+                }
+                for d in DEMO_PRE_DISPATCH
+            ],
+        }
+
+    until_d = date.fromisoformat(until_date) if until_date else date.today()
+    frm_d = date.fromisoformat(from_date) if from_date else (until_d - timedelta(days=29))
+    all_orders: list[dict[str, str]] = []
+    cur_start = frm_d
+    while cur_start <= until_d and len(all_orders) < 500:
+        cur_end = min(cur_start + timedelta(days=29), until_d)
+        start = 0
+        while start < 300:
+            res = await client.call_tool(
+                "list_orders",
+                {"from": cur_start.isoformat(), "until": cur_end.isoformat(), "start": start, "result_number": 100},
+            )
+            batch = parse_toon_items(res["raw"])
+            all_orders.extend(batch)
+            if len(batch) < 100:
+                break
+            start += 100
+        cur_start = cur_end + timedelta(days=1)
+
+    return {"mode": "live", "items": all_orders}
+
+
+@app.get("/api/orders/{order_id}")
+async def get_order_detail(order_id: str, demo: bool = True) -> dict[str, Any]:
+    client: DropiMcpClient = _STATE["client"]
+    if demo or not client.access_token:
+        return {
+            "mode": "demo",
+            "order_id": order_id,
+            "raw": f'order_id: "{order_id}"\nstatus: PENDIENTE\ncustomer:\n  name: Cliente Demo\n  phone: "3124840195"\n  address: Cra 15 # 45-20\n  city: BOGOTA\ntotal: 99900\ntracking_code: ""',
+        }
+    res = await client.call_tool("get_order", {"id": str(order_id)})
+    return {"mode": "live", "order_id": order_id, "raw": res.get("raw", "")}
+
+
 @app.get("/api/pilar2/pre-dispatch")
 async def get_pre_dispatch(demo: bool = True) -> dict[str, Any]:
     client: DropiMcpClient = _STATE["client"]
