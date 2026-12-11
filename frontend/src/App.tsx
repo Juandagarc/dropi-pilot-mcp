@@ -1099,6 +1099,22 @@ export default function App() {
 
         const parsedTbl = swaggerOut ? parseTable(swaggerOut) : null;
 
+        const parseProductCards = (raw: string) => {
+          const blocks = raw.split(/\n-\s+id:\s*/).slice(1);
+          if (!blocks.length) return null;
+          return blocks
+            .map((b) => {
+              const name = (b.match(/\nname:\s*(.+)/) || [])[1]?.trim() || '';
+              const sale = (b.match(/\nsale_price:\s*(\d+)/) || [])[1] || '0';
+              const sug = (b.match(/\nsuggested_price:\s*(\d+)/) || [])[1] || sale;
+              const stk = (b.match(/\nstock:\s*(\d+)/) || [])[1] || '0';
+              const img = (b.match(/gallery\[\d+\]\{urlS3\}:\s*\n(https?:\/\/\S+)/) || [])[1]?.trim() || '';
+              return name ? { name, sale: Number(sale), sug: Number(sug), stk: Number(stk), img } : null;
+            })
+            .filter(Boolean) as { name: string; sale: number; sug: number; stk: number; img: string }[];
+        };
+        const productCards = swaggerOut && swaggerTool === 'list_products' ? parseProductCards(swaggerOut) : null;
+
         return (
           <div style={cartoonCard}>
             <h2 style={{ marginTop: 0, fontSize: 20, fontWeight: 900 }}>Pilar 5 · Dev Hub Swagger Live &amp; MCP Wrapper</h2>
@@ -1201,7 +1217,24 @@ export default function App() {
               </div>
             )}
 
-            {swaggerOut && (!parsedTbl || swaggerViewRaw) && (
+            {swaggerOut && productCards && !swaggerViewRaw && (
+              <div style={{ marginTop: 12, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: 12, maxHeight: 460, overflowY: 'auto', padding: 4 }}>
+                {productCards.map((pc, idx) => (
+                  <div key={idx} style={{ border: `2px solid ${INK}`, borderRadius: 14, background: '#FFF8EE', overflow: 'hidden' }}>
+                    <div style={{ height: 120, background: '#FFFFFF', borderBottom: `2px solid ${INK}`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      {pc.img ? <img src={pc.img} alt={pc.name} style={{ width: '100%', height: '100%', objectFit: 'contain', padding: 6 }} /> : <Package size={32} color="#94A3B8" />}
+                    </div>
+                    <div style={{ padding: 10, fontSize: 12 }}>
+                      <div style={{ fontWeight: 900, lineHeight: 1.25 }}>{pc.name}</div>
+                      <div style={{ marginTop: 6 }}>Prov: <strong>${pc.sale.toLocaleString()}</strong> · Sug: <strong>${pc.sug.toLocaleString()}</strong></div>
+                      <div style={{ marginTop: 2, color: '#15803D', fontWeight: 800 }}>Stock: {pc.stk}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {swaggerOut && (!parsedTbl && !productCards || swaggerViewRaw) && (
               <pre style={{ marginTop: 12, background: '#0F172A', padding: 14, borderRadius: 14, border: `2.5px solid ${INK}`, overflowX: 'auto', fontSize: 12, color: '#86EFAC', maxHeight: 300 }}>
                 {swaggerOut}
               </pre>

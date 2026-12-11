@@ -556,7 +556,7 @@ async def get_stock_combos(demo: bool = True) -> dict[str, Any]:
             conn = psycopg2.connect(db_url)
             cur = conn.cursor()
             cur.execute("""
-                SELECT id, title, COALESCE(price_min, 0), COALESCE(stock_quantity, 25)
+                SELECT id, title, COALESCE(price_min, 0), COALESCE(stock_quantity, 25), COALESCE(image_url, '')
                 FROM shopify_products
                 WHERE organization_id = 21 AND title IS NOT NULL
                 ORDER BY id DESC
@@ -573,7 +573,7 @@ async def get_stock_combos(demo: bool = True) -> dict[str, Any]:
                     pass
             if rows:
                 items = []
-                for pid, title, price, stk in rows:
+                for pid, title, price, stk, img_u in rows:
                     stk_i = int(stk or 0)
                     st = "CRITICAL" if stk_i <= 8 else ("LOW_STOCK" if stk_i <= 20 else "OK")
                     items.append({
@@ -584,6 +584,7 @@ async def get_stock_combos(demo: bool = True) -> dict[str, Any]:
                         "days_left": round(stk_i / 2.5, 1),
                         "sale_price": float(price or 0),
                         "cost": float(price or 0) * 0.36,
+                        "image_url": img_u or "",
                         "status": st,
                     })
                 return {"mode": "catalog_db", "items": items, "categories": cats}
