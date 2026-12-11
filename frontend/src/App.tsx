@@ -101,6 +101,7 @@ export default function App() {
   const [prodById, setProdById] = useState(false);
   const [searchingProds, setSearchingProds] = useState(false);
   const [comboPrice, setComboPrice] = useState(279900);
+  const [selectedProduct, setSelectedProduct] = useState<any>(null);
   const [comboCost, setComboCost] = useState(108000);
   const [comboShip, setComboShip] = useState(18000);
   const [comboRetPct, setComboRetPct] = useState(15);
@@ -1030,7 +1031,11 @@ export default function App() {
                 const sug = Number(s.suggested_price || sp * 1.6);
                 const margin = Math.max(0, sug - sp);
                 return (
-                  <div key={s.id || s.name} style={{ border: `2.5px solid ${INK}`, borderRadius: 16, background: '#FFF8EE', boxShadow: `4px 4px 0px ${INK}`, overflow: 'hidden', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+                  <div
+                    key={s.id || s.name}
+                    onClick={() => setSelectedProduct(s)}
+                    style={{ border: `2.5px solid ${INK}`, borderRadius: 16, background: '#FFF8EE', boxShadow: `4px 4px 0px ${INK}`, overflow: 'hidden', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', cursor: 'pointer' }}
+                  >
                     <div>
                       <div style={{ height: 150, background: '#FFFFFF', borderBottom: `2px solid ${INK}`, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', position: 'relative' }}>
                         {s.image_url ? (
@@ -1059,7 +1064,8 @@ export default function App() {
                     <div style={{ padding: '0 12px 12px' }}>
                       <button
                         type="button"
-                        onClick={() => {
+                        onClick={(e) => {
+                          e.stopPropagation();
                           setComboPrice(sug || sp);
                           setComboCost(sp);
                         }}
@@ -1072,6 +1078,89 @@ export default function App() {
                 );
               })}
             </div>
+            {selectedProduct && (() => {
+              const sp = Number(selectedProduct.sale_price || 0);
+              const sug = Number(selectedProduct.suggested_price || sp * 1.6);
+              const margin = Math.max(0, sug - sp);
+              const marginPct = sug > 0 ? Math.round((margin / sug) * 100) : 0;
+              return (
+                <div
+                  onClick={() => setSelectedProduct(null)}
+                  style={{ position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 16 }}
+                >
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    style={{ width: '100%', maxWidth: 520, background: '#FFF8EE', border: `3px solid ${INK}`, borderRadius: 20, boxShadow: `8px 8px 0px ${INK}`, overflow: 'hidden' }}
+                  >
+                    <div style={{ height: 240, background: '#FFFFFF', borderBottom: `2.5px solid ${INK}`, display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative', padding: 16 }}>
+                      {selectedProduct.image_url ? (
+                        <img src={selectedProduct.image_url} alt={selectedProduct.name} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
+                      ) : (
+                        <Package size={56} color="#94A3B8" />
+                      )}
+                      <span style={{ ...pill(selectedProduct.status === 'CRITICAL' ? 'RED' : selectedProduct.status === 'LOW_STOCK' ? 'YELLOW' : 'GREEN'), position: 'absolute', top: 12, left: 12 }}>
+                        {selectedProduct.stock} uds disponibles
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedProduct(null)}
+                        style={{ ...cartoonBtn('#FFFFFF', INK), position: 'absolute', top: 12, right: 12, padding: '4px 10px', fontSize: 13 }}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                    <div style={{ padding: 20 }}>
+                      <div style={{ fontSize: 11, fontWeight: 900, color: DROPI_ORANGE, textTransform: 'uppercase', letterSpacing: 0.4 }}>
+                        {selectedProduct.category || 'Dropi'} {selectedProduct.id ? `· ID #${selectedProduct.id}` : ''}
+                      </div>
+                      <h3 style={{ margin: '6px 0 14px', fontSize: 20, fontWeight: 900, lineHeight: 1.25 }}>
+                        {selectedProduct.name}
+                      </h3>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 16 }}>
+                        <div style={{ background: '#FFFFFF', border: `2px solid ${INK}`, borderRadius: 12, padding: '10px 12px' }}>
+                          <div style={{ fontSize: 11, fontWeight: 800, color: '#64748B' }}>PRECIO PROVEEDOR</div>
+                          <div style={{ fontSize: 18, fontWeight: 900 }}>${sp.toLocaleString()} COP</div>
+                        </div>
+                        <div style={{ background: '#FFFFFF', border: `2px solid ${INK}`, borderRadius: 12, padding: '10px 12px' }}>
+                          <div style={{ fontSize: 11, fontWeight: 800, color: '#64748B' }}>PRECIO SUGERIDO</div>
+                          <div style={{ fontSize: 18, fontWeight: 900 }}>${sug.toLocaleString()} COP</div>
+                        </div>
+                        <div style={{ background: '#DCFCE7', border: `2px solid ${INK}`, borderRadius: 12, padding: '10px 12px' }}>
+                          <div style={{ fontSize: 11, fontWeight: 800, color: '#166534' }}>MARGEN BRUTO</div>
+                          <div style={{ fontSize: 18, fontWeight: 900, color: '#15803D' }}>+${margin.toLocaleString()} ({marginPct}%)</div>
+                        </div>
+                        <div style={{ background: '#FEF9C3', border: `2px solid ${INK}`, borderRadius: 12, padding: '10px 12px' }}>
+                          <div style={{ fontSize: 11, fontWeight: 800, color: '#854D0E' }}>ESTADO STOCK</div>
+                          <div style={{ fontSize: 16, fontWeight: 900 }}>{selectedProduct.status || 'OK'}</div>
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', gap: 10 }}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setComboPrice(sug || sp);
+                            setComboCost(sp);
+                            setSelectedProduct(null);
+                          }}
+                          style={{ ...cartoonBtn('#FDE047', INK), flex: 1, justifyContent: 'center', padding: '10px 14px', fontSize: 13 }}
+                        >
+                          Simular en Calculadora Pro
+                        </button>
+                        {selectedProduct.id && (
+                          <button
+                            type="button"
+                            onClick={() => navigator.clipboard?.writeText(String(selectedProduct.id))}
+                            style={{ ...cartoonBtn('#FFFFFF', INK), padding: '10px 14px', fontSize: 13 }}
+                          >
+                            Copiar ID
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
 
           <div style={cartoonCard}>
