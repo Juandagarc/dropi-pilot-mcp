@@ -529,16 +529,66 @@ async def search_dropi_products(
         return {"mode": "demo", "items": DEMO_STOCK_COMBOS}
 
     try:
-        res = await client.call_tool("list_products", {})
-        prods = parse_toon_products(res["raw"])
-        ql = q.strip().lower()
+        prods: list[dict[str, Any]] = []
+        ql = q.strip()
         if ql:
-            prods = [
-                p for p in prods
-                if ql in str(p.get("name", "")).lower()
-                or ql in str(p.get("id", "")).lower()
-                or ql in str(p.get("category", "")).lower()
-            ]
+            import httpx
+            hdrs = {"Authorization": f"Bearer {client.access_token}", "Content-Type": "application/json"}
+            async with httpx.AsyncClient(timeout=15.0) as hc:
+                if by_id and ql.isdigit():
+                    r = await hc.get(f"https://api.dropi.co/integrations/products/v2/{ql}", headers=hdrs)
+                    if r.status_code == 200:
+                        obj = (r.json() or {}).get("objects")
+                        if isinstance(obj, dict) and obj.get("id"):
+                            gal = obj.get("gallery") or []
+                            cats = obj.get("categories") or []
+                            prods = [{
+                                "id": str(obj.get("id", "")),
+                                "name": obj.get("name", "Producto"),
+                                "sale_price": float(obj.get("sale_price") or 0),
+                                "suggested_price": float(obj.get("suggested_price") or 0),
+                                "stock": int(obj.get("stock") or 0),
+                                "category": (cats[0].get("name") if cats and isinstance(cats[0], dict) else "Dropi"),
+                                "image_url": (gal[0].get("urlS3") if gal and isinstance(gal[0], dict) else ""),
+                            }]
+                else:
+                    payload = {
+                        "startData": 0,
+                        "pageSize": 24,
+                        "order_type": "desc",
+                        "order_by": "id",
+                        "keywords": ql,
+                        "active": True,
+                        "no_count": True,
+                        "integration": True,
+                        "get_stock": False,
+                    }
+                    r = await hc.post("https://api.dropi.co/integrations/products/index", json=payload, headers=hdrs)
+                    if r.status_code == 200:
+                        objs = (r.json() or {}).get("objects") or []
+                        for obj in objs:
+                            gal = obj.get("gallery") or []
+                            cats = obj.get("categories") or []
+                            prods.append({
+                                "id": str(obj.get("id", "")),
+                                "name": obj.get("name", "Producto"),
+                                "sale_price": float(obj.get("sale_price") or 0),
+                                "suggested_price": float(obj.get("suggested_price") or 0),
+                                "stock": int(obj.get("stock") or 0),
+                                "category": (cats[0].get("name") if cats and isinstance(cats[0], dict) else "Dropi"),
+                                "image_url": (gal[0].get("urlS3") if gal and isinstance(gal[0], dict) else ""),
+                            })
+        if not prods:
+            res = await client.call_tool("list_products", {})
+            prods = parse_toon_products(res["raw"])
+            if ql:
+                qlow = ql.lower()
+                prods = [
+                    p for p in prods
+                    if qlow in str(p.get("name", "")).lower()
+                    or qlow in str(p.get("id", "")).lower()
+                    or qlow in str(p.get("category", "")).lower()
+                ]
         items = []
         for p in prods[:24]:
             stk = int(float(p.get("stock", 0) or 0))
