@@ -551,6 +551,7 @@ async def search_dropi_products(
                 "suggested_price": sug,
                 "cost": sp,
                 "image_url": p.get("image_url", ""),
+                "images": p.get("images", []),
                 "category": p.get("category", "Dropi"),
                 "status": st,
             })

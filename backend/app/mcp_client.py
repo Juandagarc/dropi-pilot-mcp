@@ -105,7 +105,9 @@ def parse_toon_products(text: str) -> list[dict[str, Any]]:
         sug = (re.search(r'\r?\n\s*suggested_price:\s*(\d+(?:\.\d+)?)', b) or [None, sale])[1]
         stk = (re.search(r'\r?\n\s*stock:\s*(\d+)', b) or [None, "0"])[1]
         cat = (re.search(r'\r?\n\s*categories\[\d+\]:\s*(.+)', b) or [None, "Dropi"])[1].strip()
-        img = (re.search(r'gallery\[\d+\]\{urlS3\}:\s*[\r\n]+\s*"?(https?://[^\s"]+)"?', b) or [None, ""])[1].strip()
+        m_gal = re.search(r'gallery\[\d+\]\{urlS3\}:\s*[\r\n]+((?:\s*"?https?://[^\s"]+"?\s*[\r\n]*)+)', b)
+        images = re.findall(r'https?://[^\s"]+', m_gal.group(1)) if m_gal else []
+        img = images[0] if images else ""
         out.append({
             "id": pid,
             "name": m_name.group(1).strip().strip('"'),
@@ -114,6 +116,7 @@ def parse_toon_products(text: str) -> list[dict[str, Any]]:
             "stock": int(stk),
             "category": cat,
             "image_url": img,
+            "images": images,
         })
     return out
 

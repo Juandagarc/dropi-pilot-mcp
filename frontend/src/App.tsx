@@ -102,6 +102,7 @@ export default function App() {
   const [searchingProds, setSearchingProds] = useState(false);
   const [comboPrice, setComboPrice] = useState(279900);
   const [selectedProduct, setSelectedProduct] = useState<any>(null);
+  const [selectedImgIdx, setSelectedImgIdx] = useState(0);
   const [comboCost, setComboCost] = useState(108000);
   const [comboShip, setComboShip] = useState(18000);
   const [comboRetPct, setComboRetPct] = useState(15);
@@ -1033,7 +1034,10 @@ export default function App() {
                 return (
                   <div
                     key={s.id || s.name}
-                    onClick={() => setSelectedProduct(s)}
+                    onClick={() => {
+                      setSelectedImgIdx(0);
+                      setSelectedProduct(s);
+                    }}
                     style={{ border: `2.5px solid ${INK}`, borderRadius: 16, background: '#FFF8EE', boxShadow: `4px 4px 0px ${INK}`, overflow: 'hidden', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', cursor: 'pointer' }}
                   >
                     <div>
@@ -1083,6 +1087,10 @@ export default function App() {
               const sug = Number(selectedProduct.suggested_price || sp * 1.6);
               const margin = Math.max(0, sug - sp);
               const marginPct = sug > 0 ? Math.round((margin / sug) * 100) : 0;
+              const imgs: string[] = (selectedProduct.images && selectedProduct.images.length > 0)
+                ? selectedProduct.images
+                : (selectedProduct.image_url ? [selectedProduct.image_url] : []);
+              const activeImg = imgs[selectedImgIdx] || imgs[0] || '';
               return (
                 <div
                   onClick={() => setSelectedProduct(null)}
@@ -1093,8 +1101,8 @@ export default function App() {
                     style={{ width: '100%', maxWidth: 520, background: '#FFF8EE', border: `3px solid ${INK}`, borderRadius: 20, boxShadow: `8px 8px 0px ${INK}`, overflow: 'hidden' }}
                   >
                     <div style={{ height: 240, background: '#FFFFFF', borderBottom: `2.5px solid ${INK}`, display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative', padding: 16 }}>
-                      {selectedProduct.image_url ? (
-                        <img src={selectedProduct.image_url} alt={selectedProduct.name} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
+                      {activeImg ? (
+                        <img src={activeImg} alt={selectedProduct.name} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
                       ) : (
                         <Package size={56} color="#94A3B8" />
                       )}
@@ -1109,6 +1117,24 @@ export default function App() {
                         ✕
                       </button>
                     </div>
+                    {imgs.length > 1 && (
+                      <div style={{ display: 'flex', gap: 8, padding: '10px 16px', background: '#FFFFFF', borderBottom: `2px solid ${INK}`, overflowX: 'auto' }}>
+                        {imgs.map((url, idx) => (
+                          <button
+                            key={url + idx}
+                            type="button"
+                            onClick={() => setSelectedImgIdx(idx)}
+                            style={{
+                              width: 52, height: 52, padding: 2, borderRadius: 10, cursor: 'pointer', flexShrink: 0,
+                              border: idx === selectedImgIdx ? `3px solid ${DROPI_ORANGE}` : `2px solid ${INK}`,
+                              background: '#FFFFFF', overflow: 'hidden'
+                            }}
+                          >
+                            <img src={url} alt="" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+                          </button>
+                        ))}
+                      </div>
+                    )}
                     <div style={{ padding: 20 }}>
                       <div style={{ fontSize: 11, fontWeight: 900, color: DROPI_ORANGE, textTransform: 'uppercase', letterSpacing: 0.4 }}>
                         {selectedProduct.category || 'Dropi'} {selectedProduct.id ? `· ID #${selectedProduct.id}` : ''}
