@@ -576,14 +576,17 @@ async def get_stock_combos(demo: bool = True) -> dict[str, Any]:
                 for pid, title, price, stk, img_u in rows:
                     stk_i = int(stk or 0)
                     st = "CRITICAL" if stk_i <= 8 else ("LOW_STOCK" if stk_i <= 20 else "OK")
+                    p_venta = float(price or 0)
+                    p_prov = round(p_venta * 0.36)
                     items.append({
                         "id": pid,
                         "name": title,
                         "stock": stk_i,
                         "daily_velocity": 2.5,
                         "days_left": round(stk_i / 2.5, 1),
-                        "sale_price": float(price or 0),
-                        "cost": float(price or 0) * 0.36,
+                        "sale_price": p_prov,
+                        "suggested_price": p_venta,
+                        "cost": p_prov,
                         "image_url": img_u or "",
                         "status": st,
                     })
