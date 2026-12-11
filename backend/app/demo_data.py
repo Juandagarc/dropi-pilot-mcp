@@ -117,6 +117,8 @@ DEMO_STOCK_COMBOS = [
         "sale_price": 108000,
         "suggested_price": 279900,
         "cost": 108000,
+        "category": "Belleza",
+        "image_url": "https://d39ru7awumhhs2.cloudfront.net/colombia/products/1653496/1738690575GAME%20ON.webp",
         "status": "LOW_STOCK",
     },
     {
@@ -128,6 +130,8 @@ DEMO_STOCK_COMBOS = [
         "sale_price": 46000,
         "suggested_price": 139900,
         "cost": 46000,
+        "category": "Belleza",
+        "image_url": "https://d39ru7awumhhs2.cloudfront.net/colombia/products/2100294/1772727441PHANTON%201.jpeg",
         "status": "CRITICAL",
     },
 ]
