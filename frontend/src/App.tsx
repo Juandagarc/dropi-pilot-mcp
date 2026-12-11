@@ -103,6 +103,10 @@ export default function App() {
   const [comboPrice, setComboPrice] = useState(279900);
   const [selectedProduct, setSelectedProduct] = useState<any>(null);
   const [selectedImgIdx, setSelectedImgIdx] = useState(0);
+  const [prodCat, setProdCat] = useState('');
+  const [prodMinPrice, setProdMinPrice] = useState('');
+  const [prodMaxPrice, setProdMaxPrice] = useState('');
+  const [prodOnlyStock, setProdOnlyStock] = useState(false);
   const [comboCost, setComboCost] = useState(108000);
   const [comboShip, setComboShip] = useState(18000);
   const [comboRetPct, setComboRetPct] = useState(15);
@@ -986,36 +990,111 @@ export default function App() {
           )}
 
           <div style={cartoonCard}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
-              <h2 style={{ margin: 0, fontSize: 20, fontWeight: 900 }}>Pilar 4 · Traer desde Dropi ({stock.length})</h2>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                <input
-                  value={prodQuery}
-                  onChange={(e) => setProdQuery(e.target.value)}
-                  placeholder="Nombre, SKU o ID: her loss, 2024557…"
-                  style={{ padding: '8px 12px', borderRadius: 10, border: `2px solid ${INK}`, background: '#FFF8EE', width: 240, fontWeight: 600 }}
-                />
-                <button type="button" onClick={() => setProdById((v) => !v)} style={cartoonBtn(prodById ? '#FDE047' : '#FFF8EE', INK)}>
-                  {prodById ? 'Por ID ✓' : 'Por Nombre'}
-                </button>
-                <button
-                  type="button"
-                  disabled={searchingProds}
-                  onClick={async () => {
-                    setSearchingProds(true);
-                    try {
-                      const r = await fetch(`/api/products/search?q=${encodeURIComponent(prodQuery)}&by_id=${prodById}`);
-                      const d = await r.json();
-                      if (d.items?.length) setStock(d.items);
-                    } finally {
-                      setSearchingProds(false);
-                    }
-                  }}
-                  style={cartoonBtn(DROPI_ORANGE, '#FFFFFF')}
-                >
-                  {searchingProds ? 'Buscando...' : 'Buscar en Dropi'}
-                </button>
+            <div style={{ marginBottom: 14 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+                <div>
+                  <h2 style={{ margin: 0, fontSize: 20, fontWeight: 900 }}>Pilar 4 · Catálogo Dropi ({stock.length})</h2>
+                  <p style={{ margin: '2px 0 0', fontSize: 12, color: '#475569' }}>
+                    Busca por nombre, SKU o ID y filtra por categoría, rango de precio o stock disponible.
+                  </p>
+                </div>
               </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setSearchingProds(true);
+                  try {
+                    const params = new URLSearchParams({
+                      q: prodQuery,
+                      by_id: String(prodById),
+                      category: prodCat,
+                      only_stock: String(prodOnlyStock),
+                    });
+                    if (prodMinPrice) params.set('min_price', prodMinPrice);
+                    if (prodMaxPrice) params.set('max_price', prodMaxPrice);
+                    const r = await fetch(`/api/products/search?${params.toString()}`);
+                    const d = await r.json();
+                    setStock(d.items || []);
+                  } finally {
+                    setSearchingProds(false);
+                  }
+                }}
+                style={{ display: 'flex', flexDirection: 'column', gap: 8, background: '#FFF8EE', border: `2px solid ${INK}`, borderRadius: 14, padding: 12 }}
+              >
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <input
+                    value={prodQuery}
+                    onChange={(e) => setProdQuery(e.target.value)}
+                    placeholder="Buscar por nombre, SKU o ID (ej: her loss, triciclo, 2024557)..."
+                    style={{ flex: 1, minWidth: 220, padding: '9px 12px', borderRadius: 10, border: `2px solid ${INK}`, background: '#FFFFFF', fontWeight: 600 }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setProdById((v) => !v)}
+                    title="Alternar entre búsqueda por nombre/SKU o por ID exacto"
+                    style={cartoonBtn(prodById ? '#FDE047' : '#FFFFFF', INK)}
+                  >
+                    {prodById ? 'Modo: Solo ID ✓' : 'Modo: Nombre / SKU'}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={searchingProds}
+                    style={cartoonBtn(DROPI_ORANGE, '#FFFFFF')}
+                  >
+                    {searchingProds ? 'Buscando...' : 'Buscar'}
+                  </button>
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <select
+                    value={prodCat}
+                    onChange={(e) => setProdCat(e.target.value)}
+                    style={{ padding: '7px 10px', borderRadius: 10, border: `2px solid ${INK}`, background: '#FFFFFF', fontWeight: 600, fontSize: 12 }}
+                  >
+                    <option value="">Todas las categorías</option>
+                    {['Belleza', 'Hogar', 'Tecnologia', 'Moda', 'Salud', 'Bienestar', 'Deportes', 'Jugueteria', 'Cocina', 'Herramientas', 'Sex Shop', 'Vehículos', 'Mascotas'].map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    value={prodMinPrice}
+                    onChange={(e) => setProdMinPrice(e.target.value)}
+                    placeholder="Precio mín ($)"
+                    style={{ width: 125, padding: '7px 10px', borderRadius: 10, border: `2px solid ${INK}`, background: '#FFFFFF', fontWeight: 600, fontSize: 12 }}
+                  />
+                  <input
+                    type="number"
+                    value={prodMaxPrice}
+                    onChange={(e) => setProdMaxPrice(e.target.value)}
+                    placeholder="Precio máx ($)"
+                    style={{ width: 125, padding: '7px 10px', borderRadius: 10, border: `2px solid ${INK}`, background: '#FFFFFF', fontWeight: 600, fontSize: 12 }}
+                  />
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 800, cursor: 'pointer', padding: '4px 8px' }}>
+                    <input
+                      type="checkbox"
+                      checked={prodOnlyStock}
+                      onChange={(e) => setProdOnlyStock(e.target.checked)}
+                    />
+                    Solo con stock (&gt;0)
+                  </label>
+                  {(prodQuery || prodCat || prodMinPrice || prodMaxPrice || prodOnlyStock) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProdQuery('');
+                        setProdCat('');
+                        setProdMinPrice('');
+                        setProdMaxPrice('');
+                        setProdOnlyStock(false);
+                        setProdById(false);
+                      }}
+                      style={{ ...cartoonBtn('#FFFFFF', INK), padding: '6px 10px', fontSize: 12 }}
+                    >
+                      Limpiar
+                    </button>
+                  )}
+                </div>
+              </form>
             </div>
             {categories.length > 0 && (
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 14 }}>

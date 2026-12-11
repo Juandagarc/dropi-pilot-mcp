@@ -523,6 +523,10 @@ async def get_opportunities(demo: bool = True) -> dict[str, Any]:
 async def search_dropi_products(
     q: str = "",
     by_id: bool = False,
+    category: str = "",
+    min_price: float | None = None,
+    max_price: float | None = None,
+    only_stock: bool = False,
 ) -> dict[str, Any]:
     client: DropiMcpClient = _STATE["client"]
     if not client.access_token:
@@ -533,8 +537,16 @@ async def search_dropi_products(
         args: dict[str, Any] = {"page_size": 24, "get_stock": True, "active": True}
         if ql:
             args["search"] = ql
+        if category.strip():
+            args["category"] = category.strip()
+        if min_price is not None and min_price > 0:
+            args["min_price"] = min_price
+        if max_price is not None and max_price > 0:
+            args["max_price"] = max_price
         res = await client.call_tool("list_products", args)
         prods = parse_toon_products(res["raw"])
+        if only_stock:
+            prods = [p for p in prods if int(float(p.get("stock", 0) or 0)) > 0]
         items = []
         for p in prods[:24]:
             stk = int(float(p.get("stock", 0) or 0))
