@@ -518,9 +518,14 @@ async def get_opportunities(demo: bool = True) -> dict[str, Any]:
                     cr = await client.call_tool("search_cities", {"query": cap})
                     c_items = parse_toon_items(cr["raw"])
                     if c_items:
-                        cid = c_items[0].get("id")
+                        c0 = c_items[0]
+                        dest_city: dict[str, Any] = {"id": int(c0["id"]) if str(c0.get("id", "")).isdigit() else c0.get("id")}
+                        if c0.get("dane_code"):
+                            dest_city["dane_code"] = str(c0["dane_code"])
+                        if c0.get("zip_code"):
+                            dest_city["zip_code"] = str(c0["zip_code"])
                         qr = await client.call_tool("quote_shipping", {
-                            "destination_city": {"id": int(cid)} if str(cid).isdigit() else {"id": cid},
+                            "destination_city": dest_city,
                             "products": [{"id": 2024557, "type": "SIMPLE", "price": 89900, "quantity": 1}],
                         })
                         q_items = parse_toon_items(qr["raw"])
@@ -528,11 +533,10 @@ async def get_opportunities(demo: bool = True) -> dict[str, Any]:
                             pr = float(qi.get("price", 0) or qi.get("precio", 0) or qi.get("total", 0) or 0)
                             if 5000 <= pr <= 60000:
                                 quotes.append(pr)
-                if quotes:
-                    global_avg_freight = round(sum(quotes) / len(quotes))
-                    freight_cache["capital_avg"] = global_avg_freight
+                global_avg_freight = round(sum(quotes) / len(quotes)) if quotes else 18500
+                freight_cache["capital_avg"] = global_avg_freight
             except Exception:
-                pass
+                global_avg_freight = 18500
 
     seg_map: dict[str, dict[str, Any]] = {}
     for o in orders:
