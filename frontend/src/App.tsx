@@ -70,6 +70,7 @@ const TOOL_DEFAULTS: Record<string, string> = {
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('pilar0');
+  const [showLanding, setShowLanding] = useState(false);
   const [copilotPrompt, setCopilotPrompt] = useState('');
   const [copilotLoading, setCopilotLoading] = useState(false);
   const [copilotRes, setCopilotRes] = useState<{ answer: string; trace: any[]; total_ms: number } | null>(null);
@@ -155,6 +156,7 @@ export default function App() {
             setConnected(true);
             setDemoMode(false);
           } else {
+            setShowLanding(true);
             loadAll(true);
           }
         })
@@ -170,6 +172,7 @@ export default function App() {
             if (typeof h.read_only_lock === 'boolean') setReadOnlyLock(h.read_only_lock);
             loadAll(false);
           } else {
+            setShowLanding(true);
             loadAll(true);
           }
         })
@@ -233,6 +236,41 @@ export default function App() {
   const comboExpectedNet = Math.round((1 - retFrac) * (comboPrice - comboCost - comboShip) - retFrac * (comboShip * 1.05));
   const comboBreakEvenRoas = comboExpectedNet > 0 ? (comboPrice / comboExpectedNet).toFixed(2) : '∞';
 
+  if (showLanding) {
+    return (
+      <div style={{ maxWidth: 680, margin: '60px auto', padding: '0 18px' }}>
+        <div style={cartoonCard}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14 }}>
+            <div style={{ width: 48, height: 48, borderRadius: 14, background: DROPI_ORANGE, border: `3px solid ${INK}`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <Rocket size={26} color="#FFFFFF" />
+            </div>
+            <div>
+              <h1 style={{ margin: 0, fontSize: 26, fontWeight: 900 }}>DropiPilot MCP</h1>
+              <span style={{ fontSize: 12, fontWeight: 800, color: DROPI_ORANGE }}>HACKATÓN DROPI 2026 · OPEN SOURCE</span>
+            </div>
+          </div>
+          <p style={{ fontSize: 15, color: '#334155', lineHeight: 1.6 }}>
+            Tu copiloto inteligente conectado al <strong>MCP oficial de Dropi</strong> para frenar devoluciones antes de despachar,
+            calcular tu P&amp;L real post-envío y automatizar alertas por Webhook.
+          </p>
+          <ul style={{ fontSize: 14, color: '#0F172A', lineHeight: 1.7, paddingLeft: 20, marginBottom: 20 }}>
+            <li><strong>Semáforo Pre-Despacho:</strong> detecta compradores con alto riesgo antes de perder el flete.</li>
+            <li><strong>P&amp;L Real &amp; Pedidos Contraentrega:</strong> efectividad, ciudades rentables y detalle en vivo.</li>
+            <li><strong>Webhooks &amp; MCP Wrapper:</strong> conecta Claude, Cursor o n8n con tu cuenta en segundos.</li>
+          </ul>
+          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+            <button type="button" onClick={loginWithDropi} style={cartoonBtn(DROPI_ORANGE, '#FFFFFF')}>
+              Iniciar sesión con Dropi (OAuth2)
+            </button>
+            <button type="button" onClick={() => { setShowLanding(false); setDemoMode(true); }} style={cartoonBtn('#FDE047', INK)}>
+              Probar Modo Demo
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div style={{ maxWidth: 1180, margin: '0 auto', padding: '24px 18px 64px' }}>
       {/* Cartoon Dropi Header */}
@@ -273,6 +311,9 @@ export default function App() {
         </div>
 
         <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          <button type="button" onClick={() => setShowLanding(true)} style={cartoonBtn('#FFF8EE', INK)}>
+            Bienvenida
+          </button>
           <button type="button" onClick={loginWithDropi} style={cartoonBtn(connected ? '#22C55E' : '#FFFFFF', INK)}>
             {exchanging ? 'Conectando...' : connected ? 'Dropi Conectado ✓' : 'Conectar con Dropi MCP'}
           </button>
@@ -291,14 +332,49 @@ export default function App() {
         {[
           ['pilar0', '0. Copiloto IA (En Vivo)', Bot],
           ['orders', 'Pedidos (Contraentrega)', ClipboardList],
-          ['pilar1', '1. Seguridad & OAuth2', ShieldCheck],
+          ['pilar1', '1. Configuración & Webhooks', ShieldCheck],
           ['pilar2', '2. Semáforo Pre-Despacho', ShieldCheck],
           ['pilar3', '3. P&L Real', TrendingUp],
           ['pilar4', '4. Stock & Combos', Package],
           ['pilar5', '5. Swagger Live', BookOpen],
         ].map(([id, label, Icon]: any) => {
           const active = tab === id;
-          return (
+          if (showLanding) {
+    return (
+      <div style={{ maxWidth: 680, margin: '60px auto', padding: '0 18px' }}>
+        <div style={cartoonCard}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14 }}>
+            <div style={{ width: 48, height: 48, borderRadius: 14, background: DROPI_ORANGE, border: `3px solid ${INK}`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <Rocket size={26} color="#FFFFFF" />
+            </div>
+            <div>
+              <h1 style={{ margin: 0, fontSize: 26, fontWeight: 900 }}>DropiPilot MCP</h1>
+              <span style={{ fontSize: 12, fontWeight: 800, color: DROPI_ORANGE }}>HACKATÓN DROPI 2026 · OPEN SOURCE</span>
+            </div>
+          </div>
+          <p style={{ fontSize: 15, color: '#334155', lineHeight: 1.6 }}>
+            Tu copiloto inteligente conectado al <strong>MCP oficial de Dropi</strong> para frenar devoluciones antes de despachar,
+            calcular tu P&amp;L real post-envío y automatizar alertas por Webhook.
+          </p>
+          <ul style={{ fontSize: 14, color: '#0F172A', lineHeight: 1.7, paddingLeft: 20, marginBottom: 20 }}>
+            <li><strong>Semáforo Pre-Despacho:</strong> detecta compradores con alto riesgo antes de perder el flete.</li>
+            <li><strong>P&amp;L Real &amp; Pedidos Contraentrega:</strong> efectividad, ciudades rentables y detalle en vivo.</li>
+            <li><strong>Webhooks &amp; MCP Wrapper:</strong> conecta Claude, Cursor o n8n con tu cuenta en segundos.</li>
+          </ul>
+          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+            <button type="button" onClick={loginWithDropi} style={cartoonBtn(DROPI_ORANGE, '#FFFFFF')}>
+              Iniciar sesión con Dropi (OAuth2)
+            </button>
+            <button type="button" onClick={() => { setShowLanding(false); setDemoMode(true); }} style={cartoonBtn('#FDE047', INK)}>
+              Probar Modo Demo
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
             <button
               key={id}
               type="button"
@@ -477,7 +553,42 @@ export default function App() {
                     .map((o) => {
                       const st = String(o.status || '').toUpperCase();
                       const sem = st.includes('DEVOLUCION') || st.includes('NOVEDAD') ? 'RED' : st === 'ENTREGADO' ? 'GREEN' : 'YELLOW';
-                      return (
+                      if (showLanding) {
+    return (
+      <div style={{ maxWidth: 680, margin: '60px auto', padding: '0 18px' }}>
+        <div style={cartoonCard}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14 }}>
+            <div style={{ width: 48, height: 48, borderRadius: 14, background: DROPI_ORANGE, border: `3px solid ${INK}`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <Rocket size={26} color="#FFFFFF" />
+            </div>
+            <div>
+              <h1 style={{ margin: 0, fontSize: 26, fontWeight: 900 }}>DropiPilot MCP</h1>
+              <span style={{ fontSize: 12, fontWeight: 800, color: DROPI_ORANGE }}>HACKATÓN DROPI 2026 · OPEN SOURCE</span>
+            </div>
+          </div>
+          <p style={{ fontSize: 15, color: '#334155', lineHeight: 1.6 }}>
+            Tu copiloto inteligente conectado al <strong>MCP oficial de Dropi</strong> para frenar devoluciones antes de despachar,
+            calcular tu P&amp;L real post-envío y automatizar alertas por Webhook.
+          </p>
+          <ul style={{ fontSize: 14, color: '#0F172A', lineHeight: 1.7, paddingLeft: 20, marginBottom: 20 }}>
+            <li><strong>Semáforo Pre-Despacho:</strong> detecta compradores con alto riesgo antes de perder el flete.</li>
+            <li><strong>P&amp;L Real &amp; Pedidos Contraentrega:</strong> efectividad, ciudades rentables y detalle en vivo.</li>
+            <li><strong>Webhooks &amp; MCP Wrapper:</strong> conecta Claude, Cursor o n8n con tu cuenta en segundos.</li>
+          </ul>
+          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+            <button type="button" onClick={loginWithDropi} style={cartoonBtn(DROPI_ORANGE, '#FFFFFF')}>
+              Iniciar sesión con Dropi (OAuth2)
+            </button>
+            <button type="button" onClick={() => { setShowLanding(false); setDemoMode(true); }} style={cartoonBtn('#FDE047', INK)}>
+              Probar Modo Demo
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
                         <tr key={o.order_id} style={{ borderBottom: '1.5px solid #E2E8F0' }}>
                           <td style={{ padding: 10, fontWeight: 800 }}>
                             #{o.order_id}
