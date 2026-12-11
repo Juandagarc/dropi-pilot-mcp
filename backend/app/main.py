@@ -171,14 +171,16 @@ def _normalize_label(value: str) -> str:
     return "".join(ch for ch in normalized if not unicodedata.combining(ch) and ch.isalnum())
 
 
-async def _reference_shipping_product(client: DropiMcpClient) -> dict[str, Any] | None:
-    """Use a currently stocked, single Her Loss item as the scanner's comparable quote basis."""
+async def _reference_shipping_products(
+    client: DropiMcpClient, search: str, page_size: int = 24,
+) -> list[dict[str, Any]]:
+    """Find stocked, single Her Loss items to use as Dropi quote references."""
     try:
         res = await client.call_tool("list_products", {
-            "search": "HER LOSS", "page_size": 24, "get_stock": True, "active": True,
+            "search": search, "page_size": page_size, "get_stock": True, "active": True,
         })
         if res.get("result", {}).get("isError"):
-            return None
+            return []
         products = parse_toon_products(res["raw"])
         candidates = [
             p for p in products
@@ -195,15 +197,14 @@ async def _reference_shipping_product(client: DropiMcpClient) -> dict[str, Any] 
             0 if "original" in str(p.get("name", "")).casefold() else 1,
             len(str(p.get("name", ""))),
         ))
-        p = candidates[0]
-        return {
+        return [{
             "id": int(p["id"]),
             "name": str(p.get("name", "Her Loss")),
             "type": p.get("type", "SIMPLE"),
             "price": float(p["sale_price"]),
-        }
+        } for p in candidates]
     except Exception:
-        return None
+        return []
 
 
 async def _quote_city_rates(
@@ -775,23 +776,54 @@ async def get_opportunities(demo: bool = True) -> dict[str, Any]:
     opps.sort(key=lambda x: (x["delivered"], x["delivery_rate"]), reverse=True)
     opps = opps[:12]
     missing = [row for row in opps if row["avg_freight"] is None]
-    quote_product = await _reference_shipping_product(client) if missing else None
-    if quote_product:
+    used_reference_products: list[dict[str, Any]] = []
+
+    async def try_reference_products(
+        products: list[dict[str, Any]], rows: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
         semaphore = asyncio.Semaphore(3)
 
-        async def quote_one(row: dict[str, Any]) -> tuple[str, dict[str, float]]:
+        async def quote_one(row: dict[str, Any], product: dict[str, Any]) -> tuple[str, dict[str, float]]:
             city = row["segment"].split(" · ", 1)[0]
             async with semaphore:
-                return row["segment"], await _quote_city_rates(client, city, quote_product, row["avg_ticket"])
+                return row["segment"], await _quote_city_rates(client, city, product, row["avg_ticket"])
 
-        quoted = dict(await asyncio.gather(*(quote_one(row) for row in missing)))
-        for row in missing:
-            city, carrier = row["segment"].split(" · ", 1)
-            rate = quoted.get(row["segment"], {}).get(_normalize_label(carrier))
-            if rate:
+        pending = rows
+        for product in products:
+            if not pending:
+                break
+            quoted = dict(await asyncio.gather(*(quote_one(row, product) for row in pending)))
+            next_pending = []
+            used = False
+            for row in pending:
+                _, carrier = row["segment"].split(" · ", 1)
+                rate = quoted.get(row["segment"], {}).get(_normalize_label(carrier))
+                if rate is None or rate <= 0:
+                    next_pending.append(row)
+                    continue
                 row["avg_freight"] = round(rate)
                 row["freight_pct"] = round(rate / row["avg_ticket"] * 100, 1) if row["avg_ticket"] else None
                 row["freight_source"] = "quote_reference"
+                row["freight_basis"] = product["name"]
+                used = True
+            if used and all(p["id"] != product["id"] for p in used_reference_products):
+                used_reference_products.append(product)
+            pending = next_pending
+        return pending
+
+    if missing:
+        # Some carriers reject specific SKUs even when they have stock. Start with
+        # a live, single-product reference known to support VELOCES, then try
+        # other stocked Her Loss products only for routes the carrier rejects.
+        preferred_products = await _reference_shipping_products(
+            client, "Feromona Her loss Azul 100 ml", page_size=8,
+        )
+        missing = await try_reference_products(preferred_products[:1], missing)
+        if missing:
+            fallback_products = await _reference_shipping_products(client, "HER LOSS", page_size=60)
+            tried_ids = {p["id"] for p in preferred_products[:1]}
+            fallback_products = [p for p in fallback_products if p["id"] not in tried_ids]
+            missing = await try_reference_products(fallback_products[:8], missing)
 
     for row in opps:
         fin = row["delivered"] + row["returned"]
@@ -807,22 +839,27 @@ async def get_opportunities(demo: bool = True) -> dict[str, Any]:
             row["verdict"] = "Pocas Órdenes 🔍"
 
     missing = [row for row in opps if row["avg_freight"] is None]
-    if quote_product:
+    reference_bases = sorted({p["name"] for p in used_reference_products})
+    if reference_bases:
+        basis_label = (
+            f"«{reference_bases[0]}»" if len(reference_bases) == 1
+            else "productos Her Loss con stock, seleccionados según disponibilidad por ruta"
+        )
         warning = (
-            f"Flete cotizado en Dropi para 1 unidad de «{quote_product['name']}» contraentrega, con el valor promedio del pedido de cada ruta. "
+            f"Flete cotizado en Dropi para 1 unidad de {basis_label} contraentrega, con el valor promedio del pedido de cada ruta. "
             "Es una referencia por ciudad y transportadora, no el promedio cobrado en pedidos; el costo varía según producto y cantidad."
         )
         if missing:
             warning += f" No hubo cotización disponible para {len(missing)} de las 12 rutas mostradas."
     elif missing:
-        warning = "No se obtuvo una cotización actual con un producto Her Loss disponible; el Scanner deja el flete sin dato y no inventa una tarifa."
+        warning = "Dropi no ofreció una tarifa para estas transportadoras con los productos de referencia disponibles; se conserva ‘Sin dato real’ en esas rutas."
     else:
         warning = None
     return {
         "mode": "live",
         "opportunities": opps,
         "freight_warning": warning,
-        "freight_basis": quote_product["name"] if quote_product else None,
+        "freight_basis": reference_bases[0] if len(reference_bases) == 1 else reference_bases,
         "freight_cache_hours": 24,
     }
 
