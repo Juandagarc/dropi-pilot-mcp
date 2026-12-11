@@ -1169,7 +1169,7 @@ export default function App() {
               const sale = (b.match(/\nsale_price:\s*(\d+)/) || [])[1] || '0';
               const sug = (b.match(/\nsuggested_price:\s*(\d+)/) || [])[1] || sale;
               const stk = (b.match(/\nstock:\s*(\d+)/) || [])[1] || '0';
-              const img = (b.match(/gallery\[\d+\]\{urlS3\}:\s*\n(https?:\/\/\S+)/) || [])[1]?.trim() || '';
+              const img = (b.match(/gallery\[\d+\]\{urlS3\}:\s*[\r\n]+\s*(https?:\/\/\S+)/) || [])[1]?.trim() || '';
               return name ? { name, sale: Number(sale), sug: Number(sug), stk: Number(stk), img } : null;
             })
             .filter(Boolean) as { name: string; sale: number; sug: number; stk: number; img: string }[];
