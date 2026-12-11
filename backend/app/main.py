@@ -45,6 +45,8 @@ _STATE: dict[str, Any] = {
     "access_token": None,
     "client": DropiMcpClient(access_token=None, read_only_lock=True),
     "client_ids": {},
+    "webhooks": [],
+    "webhook_deliveries": [],
 }
 
 
@@ -102,6 +104,12 @@ class ToolCallIn(BaseModel):
 
 class CopilotIn(BaseModel):
     prompt: str
+
+
+class WebhookIn(BaseModel):
+    url: str
+    events: list[str] = ["order.high_risk", "order.novedad", "stock.critical"]
+    secret: str = ""
 
 
 @app.get("/api/health")
@@ -545,6 +553,61 @@ async def swagger_call(body: ToolCallIn) -> dict[str, Any]:
 @app.get("/api/resources")
 async def list_static_resources() -> dict[str, Any]:
     return {"resources": list(STATIC_RESOURCES)}
+
+
+@app.get("/api/webhooks")
+async def list_webhooks() -> dict[str, Any]:
+    return {"webhooks": _STATE["webhooks"], "deliveries": _STATE["webhook_deliveries"][-20:]}
+
+
+@app.post("/api/webhooks")
+async def create_webhook(body: WebhookIn) -> dict[str, Any]:
+    import secrets as _sec
+    wh = {
+        "id": _sec.token_hex(6),
+        "url": body.url.strip(),
+        "events": body.events,
+        "has_secret": bool(body.secret.strip()),
+        "secret": body.secret.strip(),
+    }
+    _STATE["webhooks"].append(wh)
+    return {"ok": True, "webhook": {k: v for k, v in wh.items() if k != "secret"}}
+
+
+@app.delete("/api/webhooks/{wh_id}")
+async def delete_webhook(wh_id: str) -> dict[str, Any]:
+    _STATE["webhooks"] = [w for w in _STATE["webhooks"] if w["id"] != wh_id]
+    return {"ok": True}
+
+
+@app.post("/api/webhooks/test")
+async def test_webhooks() -> dict[str, Any]:
+    import hashlib as _hl
+    import hmac as _hm
+    import json as _json
+
+    payload = {
+        "event": "order.high_risk",
+        "source": "dropi-pilot-mcp",
+        "timestamp": date.today().isoformat(),
+        "data": {"order_id": "99758305", "city": "CASTILLA LA NUEVA", "return_probability": 66.67, "semaphore": "RED"},
+    }
+    raw = _json.dumps(payload).encode()
+    results = []
+    async with httpx.AsyncClient(timeout=10.0) as http:
+        for w in _STATE["webhooks"]:
+            hdrs = {"Content-Type": "application/json", "X-DropiPilot-Event": "order.high_risk"}
+            if w.get("secret"):
+                sig = _hm.new(w["secret"].encode(), raw, _hl.sha256).hexdigest()
+                hdrs["X-DropiPilot-Signature"] = f"sha256={sig}"
+            try:
+                r = await http.post(w["url"], content=raw, headers=hdrs)
+                entry = {"webhook_id": w["id"], "url": w["url"], "status": r.status_code, "ok": r.status_code < 400}
+            except Exception as exc:
+                entry = {"webhook_id": w["id"], "url": w["url"], "status": 0, "ok": False, "error": str(exc)}
+            _STATE["webhook_deliveries"].append(entry)
+            results.append(entry)
+    return {"sent": len(results), "results": results}
 
 
 # --- MCP Wrapper / Super-Server Endpoint (POST /mcp) ---

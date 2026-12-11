@@ -110,6 +110,9 @@ export default function App() {
   const [orderStatusFilter, setOrderStatusFilter] = useState('TODOS');
   const [selectedOrder, setSelectedOrder] = useState<{ order_id: string; raw: string; order?: any } | null>(null);
   const [showRawOrder, setShowRawOrder] = useState(false);
+  const [webhooks, setWebhooks] = useState<any[]>([]);
+  const [whUrl, setWhUrl] = useState('');
+  const [whStatus, setWhStatus] = useState('');
   const [loadingDetail, setLoadingDetail] = useState(false);
 
   const loadPnl = (isDemo: boolean) => {
@@ -123,6 +126,7 @@ export default function App() {
     const q = `demo=${isDemo}`;
     fetch(`/api/audit/leaks?${q}`).then((r) => r.json()).then((d) => setLeaksData(d)).catch(() => {});
     fetch(`/api/orders?${q}`).then((r) => r.json()).then((d) => setOrders(d.items || [])).catch(() => {});
+    fetch('/api/webhooks').then((r) => r.json()).then((d) => setWebhooks(d.webhooks || [])).catch(() => {});
     fetch(`/api/pilar2/pre-dispatch?${q}`).then((r) => r.json()).then((d) => setPreDispatch(d.items || [])).catch(() => {});
     loadPnl(isDemo);
     fetch(`/api/pilar4/stock-combos?${q}`).then((r) => r.json()).then((d) => {
@@ -621,6 +625,58 @@ export default function App() {
             <button type="button" onClick={connectToken} style={cartoonBtn('#38BDF8', INK)}>
               {connected ? 'Conectado ✓' : 'Conectar Token'}
             </button>
+          </div>
+
+          <div style={{ marginTop: 22, paddingTop: 18, borderTop: `2.5px dashed #CBD5E1` }}>
+            <h3 style={{ margin: '0 0 6px', fontSize: 16, fontWeight: 900 }}>Webhooks de Eventos en Tiempo Real</h3>
+            <p style={{ margin: '0 0 10px', fontSize: 13, color: '#475569' }}>
+              Envía eventos firmados (<code>order.high_risk</code>, <code>order.novedad</code>, <code>stock.critical</code>) a n8n, Make, Zapier o Marketia.
+            </p>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <input
+                value={whUrl}
+                onChange={(e) => setWhUrl(e.target.value)}
+                placeholder="https://tu-webhook.com/dropi-events"
+                style={{ flex: 1, minWidth: 240, padding: '9px 12px', borderRadius: 12, border: `2.5px solid ${INK}`, background: '#FFF8EE', fontWeight: 600 }}
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!whUrl.trim()) return;
+                  await fetch('/api/webhooks', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ url: whUrl }),
+                  });
+                  setWhUrl('');
+                  const d = await (await fetch('/api/webhooks')).json();
+                  setWebhooks(d.webhooks || []);
+                }}
+                style={cartoonBtn('#4ADE80', INK)}
+              >
+                Agregar Webhook
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const r = await (await fetch('/api/webhooks/test', { method: 'POST' })).json();
+                  setWhStatus(`Enviados: ${r.sent}`);
+                }}
+                style={cartoonBtn('#FDE047', INK)}
+              >
+                Probar Webhooks
+              </button>
+            </div>
+            {whStatus && <div style={{ marginTop: 8, fontSize: 12, fontWeight: 800 }}>{whStatus}</div>}
+            {webhooks.length > 0 && (
+              <ul style={{ marginTop: 10, paddingLeft: 18, fontSize: 12 }}>
+                {webhooks.map((w) => (
+                  <li key={w.id} style={{ marginBottom: 4 }}>
+                    <code>{w.url}</code> ({(w.events || []).join(', ')})
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </div>
       )}
