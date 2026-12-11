@@ -108,7 +108,8 @@ export default function App() {
   const [orders, setOrders] = useState<any[]>([]);
   const [orderSearch, setOrderSearch] = useState('');
   const [orderStatusFilter, setOrderStatusFilter] = useState('TODOS');
-  const [selectedOrder, setSelectedOrder] = useState<{ order_id: string; raw: string } | null>(null);
+  const [selectedOrder, setSelectedOrder] = useState<{ order_id: string; raw: string; order?: any } | null>(null);
+  const [showRawOrder, setShowRawOrder] = useState(false);
   const [loadingDetail, setLoadingDetail] = useState(false);
 
   const loadPnl = (isDemo: boolean) => {
@@ -519,13 +520,78 @@ export default function App() {
 
           {selectedOrder && (
             <div style={cartoonCard}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <h3 style={{ margin: 0, fontWeight: 900 }}>Detalle del Pedido #{selectedOrder.order_id}</h3>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <h3 style={{ margin: 0, fontSize: 18, fontWeight: 900 }}>Pedido #{selectedOrder.order_id}</h3>
+                  {selectedOrder.order?.status && <span style={pill(selectedOrder.order.status.includes('DEVOLUCION') || selectedOrder.order.status.includes('NOVEDAD') ? 'RED' : selectedOrder.order.status === 'ENTREGADO' ? 'GREEN' : 'YELLOW')}>{selectedOrder.order.status}</span>}
+                  {selectedOrder.order?.tracking_code && (
+                    <span style={{ fontFamily: 'monospace', fontSize: 12, background: '#FFF8EE', border: `2px solid ${INK}`, borderRadius: 8, padding: '3px 8px', fontWeight: 700 }}>
+                      Guía: {selectedOrder.order.tracking_code}
+                    </span>
+                  )}
+                </div>
                 <button type="button" onClick={() => setSelectedOrder(null)} style={cartoonBtn('#FFFFFF', INK)}>Cerrar ✕</button>
               </div>
-              <pre style={{ marginTop: 12, background: '#0F172A', padding: 14, borderRadius: 14, border: `2.5px solid ${INK}`, color: '#86EFAC', overflowX: 'auto', fontSize: 12 }}>
-                {selectedOrder.raw}
-              </pre>
+
+              {selectedOrder.order && (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 14, marginTop: 14 }}>
+                  <div style={{ padding: 14, borderRadius: 14, background: '#FFF8EE', border: `2px solid ${INK}` }}>
+                    <div style={{ fontSize: 11, fontWeight: 900, color: '#64748B', marginBottom: 6 }}>CLIENTE Y ENTREGA</div>
+                    <div style={{ fontWeight: 800, fontSize: 15 }}>{selectedOrder.order.customer?.name || '—'}</div>
+                    <div style={{ fontSize: 13, marginTop: 4 }}>📞 {selectedOrder.order.customer?.phone || '—'}</div>
+                    <div style={{ fontSize: 13, marginTop: 2 }}>📍 {selectedOrder.order.customer?.address || '—'}</div>
+                    <div style={{ fontSize: 13, fontWeight: 700, marginTop: 2 }}>🏙️ {selectedOrder.order.customer?.city || '—'}</div>
+                    {selectedOrder.order.customer?.phone && (
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
+                        <a
+                          href={`https://wa.me/57${selectedOrder.order.customer.phone}?text=${encodeURIComponent(`Hola ${selectedOrder.order.customer.name || ''}, te escribimos sobre tu pedido #${selectedOrder.order_id} en ${selectedOrder.order.customer.city || ''}.`)}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          style={{ ...cartoonBtn('#4ADE80', INK), textDecoration: 'none' }}
+                        >
+                          WhatsApp Cliente
+                        </a>
+                      </div>
+                    )}
+                  </div>
+
+                  <div style={{ padding: 14, borderRadius: 14, background: '#FFF8EE', border: `2px solid ${INK}` }}>
+                    <div style={{ fontSize: 11, fontWeight: 900, color: '#64748B', marginBottom: 6 }}>PRODUCTOS Y RECAUDO</div>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                      <thead>
+                        <tr style={{ borderBottom: `2px solid ${INK}`, textAlign: 'left' }}>
+                          <th style={{ padding: '4px 0' }}>Producto</th>
+                          <th style={{ padding: '4px 6px' }}>Cant.</th>
+                          <th style={{ padding: '4px 0', textAlign: 'right' }}>Subtotal</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(selectedOrder.order.items || []).map((it: any, idx: number) => (
+                          <tr key={idx} style={{ borderBottom: '1px solid #E2E8F0' }}>
+                            <td style={{ padding: '6px 0', fontWeight: 700 }}>{it.product_name || 'Producto'}</td>
+                            <td style={{ padding: '6px 6px' }}>{it.qty || 1}</td>
+                            <td style={{ padding: '6px 0', textAlign: 'right', fontWeight: 700 }}>${Number(it.subtotal || it.unit_price || 0).toLocaleString()}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    <div style={{ marginTop: 10, textAlign: 'right', fontSize: 16, fontWeight: 900 }}>
+                      Total: ${Number(selectedOrder.order.total || 0).toLocaleString()} {selectedOrder.order.currency || 'COP'}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div style={{ marginTop: 12 }}>
+                <button type="button" onClick={() => setShowRawOrder((v) => !v)} style={cartoonBtn('#FFFFFF', INK)}>
+                  {showRawOrder ? 'Ocultar TOON Raw' : 'Ver TOON Raw'}
+                </button>
+                {showRawOrder && (
+                  <pre style={{ marginTop: 10, background: '#0F172A', padding: 14, borderRadius: 14, border: `2.5px solid ${INK}`, color: '#86EFAC', overflowX: 'auto', fontSize: 12 }}>
+                    {selectedOrder.raw}
+                  </pre>
+                )}
+              </div>
             </div>
           )}
         </div>

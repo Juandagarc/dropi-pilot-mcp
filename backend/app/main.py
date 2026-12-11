@@ -243,17 +243,51 @@ async def list_all_orders(
     return {"mode": "live", "items": all_orders}
 
 
+def _parse_order_detail(raw: str, order_id: str) -> dict[str, Any]:
+    import re as _re
+    out: dict[str, Any] = {
+        "order_id": order_id,
+        "status": "",
+        "tracking_code": "",
+        "total": 0.0,
+        "currency": "COP",
+        "created_at": "",
+        "customer": {"name": "", "phone": "", "address": "", "city": ""},
+        "items": parse_toon_items(raw),
+    }
+    in_cust = False
+    for line in raw.splitlines():
+        if line.startswith("customer:"):
+            in_cust = True
+            continue
+        if in_cust and line.startswith("  "):
+            m = _re.match(r'^\s+([a-zA-Z0-9_]+):\s*(.*)$', line)
+            if m:
+                out["customer"][m.group(1)] = m.group(2).strip().strip('"')
+            continue
+        in_cust = False
+        m = _re.match(r'^([a-zA-Z0-9_]+):\s*(.*)$', line)
+        if m:
+            k, v = m.group(1), m.group(2).strip().strip('"')
+            if k == "total":
+                try:
+                    out["total"] = float(v)
+                except ValueError:
+                    pass
+            elif k in out:
+                out[k] = v
+    return out
+
+
 @app.get("/api/orders/{order_id}")
 async def get_order_detail(order_id: str, demo: bool = True) -> dict[str, Any]:
     client: DropiMcpClient = _STATE["client"]
     if demo or not client.access_token:
-        return {
-            "mode": "demo",
-            "order_id": order_id,
-            "raw": f'order_id: "{order_id}"\nstatus: PENDIENTE\ncustomer:\n  name: Cliente Demo\n  phone: "3124840195"\n  address: Cra 15 # 45-20\n  city: BOGOTA\ntotal: 99900\ntracking_code: ""',
-        }
+        raw = f'order_id: "{order_id}"\nstatus: PENDIENTE\ncustomer:\n  name: Cliente Demo\n  phone: "3124840195"\n  address: Cra 15 # 45-20\n  city: BOGOTA\nitems[1]{{product_id,product_name,qty,unit_price,subtotal}}:\n  2024557,HER LOSS FEROMONAS,1,99900,99900\ntotal: 99900\ncurrency: COP\ntracking_code: ""'
+        return {"mode": "demo", "order_id": order_id, "raw": raw, "order": _parse_order_detail(raw, order_id)}
     res = await client.call_tool("get_order", {"id": str(order_id)})
-    return {"mode": "live", "order_id": order_id, "raw": res.get("raw", "")}
+    raw = res.get("raw", "")
+    return {"mode": "live", "order_id": order_id, "raw": raw, "order": _parse_order_detail(raw, order_id)}
 
 
 @app.get("/api/pilar2/pre-dispatch")
