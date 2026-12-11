@@ -101,6 +101,8 @@ export default function App() {
   const [comboCost, setComboCost] = useState(108000);
   const [comboShip, setComboShip] = useState(18000);
   const [comboRetPct, setComboRetPct] = useState(15);
+  const [calcCpa, setCalcCpa] = useState(15000);
+  const [calcMarginPct, setCalcMarginPct] = useState(25);
 
   const [swaggerTool, setSwaggerTool] = useState('list_orders');
   const [swaggerArgs, setSwaggerArgs] = useState(TOOL_DEFAULTS.list_orders);
@@ -236,8 +238,13 @@ export default function App() {
   const greenCount = preDispatch.filter((i) => i.semaphore === 'GREEN').length;
 
   const retFrac = comboRetPct / 100;
-  const comboExpectedNet = Math.round((1 - retFrac) * (comboPrice - comboCost - comboShip) - retFrac * (comboShip * 1.05));
+  const delFrac = Math.max(0.1, 1 - retFrac);
+  const comboExpectedNet = Math.round(delFrac * (comboPrice - comboCost - comboShip - calcCpa) - retFrac * (comboShip * 1.05 + calcCpa));
   const comboBreakEvenRoas = comboExpectedNet > 0 ? (comboPrice / comboExpectedNet).toFixed(2) : '∞';
+  const rawMinPrice = (comboCost + comboShip + (calcCpa / delFrac) + (retFrac / delFrac) * (comboShip * 1.05));
+  const minPrice = Math.ceil(rawMinPrice / 1000) * 1000 - 100;
+  const recPriceRaw = rawMinPrice / Math.max(0.15, 1 - calcMarginPct / 100);
+  const recPrice = Math.ceil(recPriceRaw / 1000) * 1000 - 100;
 
   if (showLanding) {
     return (
