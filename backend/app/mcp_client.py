@@ -92,6 +92,32 @@ def parse_toon_items(text: str) -> list[dict[str, str]]:
     return items
 
 
+def parse_toon_products(text: str) -> list[dict[str, Any]]:
+    """Parse Dropi's `list_products` TOON output into product dicts with image_url and category."""
+    blocks = re.split(r'\r?\n-\s+id:\s*', "\n" + text.strip())
+    out: list[dict[str, Any]] = []
+    for b in blocks[1:]:
+        m_name = re.search(r'\r?\nname:\s*(.+)', b)
+        if not m_name:
+            continue
+        pid = b.splitlines()[0].strip().strip('"')
+        sale = (re.search(r'\r?\nsale_price:\s*(\d+(?:\.\d+)?)', b) or [None, "0"])[1]
+        sug = (re.search(r'\r?\nsuggested_price:\s*(\d+(?:\.\d+)?)', b) or [None, sale])[1]
+        stk = (re.search(r'\r?\nstock:\s*(\d+)', b) or [None, "0"])[1]
+        cat = (re.search(r'\r?\ncategories\[\d+\]:\s*(.+)', b) or [None, "Dropi"])[1].strip()
+        img = (re.search(r'gallery\[\d+\]\{urlS3\}:\s*[\r\n]+\s*(https?://\S+)', b) or [None, ""])[1].strip()
+        out.append({
+            "id": pid,
+            "name": m_name.group(1).strip().strip('"'),
+            "sale_price": float(sale),
+            "suggested_price": float(sug),
+            "stock": int(stk),
+            "category": cat,
+            "image_url": img,
+        })
+    return out
+
+
 def parse_toon_kv(text: str) -> dict[str, Any]:
     """Parse flat TOON key-value output (e.g. get_customer_fingerprint_profile)."""
     out: dict[str, Any] = {}

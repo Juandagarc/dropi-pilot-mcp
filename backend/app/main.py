@@ -22,6 +22,7 @@ from app.mcp_client import (
     generate_pkce_pair,
     parse_toon_items,
     parse_toon_kv,
+    parse_toon_products,
 )
 import httpx
 
@@ -535,10 +536,10 @@ async def search_dropi_products(
             args["keywords"] = q.strip()
     try:
         res = await client.call_tool("list_products", args)
-        prods = parse_toon_items(res["raw"])
+        prods = parse_toon_products(res["raw"])
         if not prods and args:
             res = await client.call_tool("list_products", {})
-            all_p = parse_toon_items(res["raw"])
+            all_p = parse_toon_products(res["raw"])
             ql = q.strip().lower()
             prods = [p for p in all_p if ql in str(p.get("name", "")).lower() or ql in str(p.get("id", "")).lower()] or all_p
         items = []
