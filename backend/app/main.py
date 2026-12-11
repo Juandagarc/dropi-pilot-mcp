@@ -484,8 +484,11 @@ async def get_opportunities(demo: bool = True) -> dict[str, Any]:
 
     until_d = date.today()
     frm_d = until_d - timedelta(days=29)
-    res = await client.call_tool("list_orders", {"from": frm_d.isoformat(), "until": until_d.isoformat(), "start": 0, "result_number": 100})
-    orders = parse_toon_items(res["raw"])
+    try:
+        res = await client.call_tool("list_orders", {"from": frm_d.isoformat(), "until": until_d.isoformat(), "start": 0, "result_number": 100})
+        orders = parse_toon_items(res["raw"])
+    except Exception as exc:
+        return {"mode": "error", "error": str(exc), "opportunities": []}
     # Fetch real global average freight from calculate_pnl (last 30 days)
     global_avg_freight = 0
     try:
