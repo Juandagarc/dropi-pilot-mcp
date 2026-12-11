@@ -1043,7 +1043,9 @@ export default function App() {
                         </span>
                       </div>
                       <div style={{ padding: 12 }}>
-                        <div style={{ fontSize: 10, fontWeight: 900, color: DROPI_ORANGE, textTransform: 'uppercase' }}>{s.category || 'Dropi'}</div>
+                        <div style={{ fontSize: 10, fontWeight: 900, color: DROPI_ORANGE, textTransform: 'uppercase' }}>
+                          {s.category || 'Dropi'} {s.id ? `· #${s.id}` : ''}
+                        </div>
                         <div style={{ fontSize: 14, fontWeight: 900, marginTop: 2, lineHeight: 1.3 }}>{s.name}</div>
                         <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 8, fontSize: 12 }}>
                           <span>Prov: <strong>${sp.toLocaleString()}</strong></span>
