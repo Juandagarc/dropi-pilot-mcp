@@ -467,6 +467,57 @@ async def get_pnl(
     }
 
 
+@app.get("/api/opportunities")
+async def get_opportunities(demo: bool = True) -> dict[str, Any]:
+    client: DropiMcpClient = _STATE["client"]
+    if demo or not client.access_token:
+        return {
+            "mode": "demo",
+            "opportunities": [
+                {"segment": "BOGOTA · VELOCES", "delivered": 31, "returned": 3, "delivery_rate": 91.2, "avg_ticket": 115000, "verdict": "ESCALAR 🚀"},
+                {"segment": "MEDELLIN · INTERRAPIDISIMO", "delivered": 18, "returned": 2, "delivery_rate": 90.0, "avg_ticket": 128000, "verdict": "ESCALAR 🚀"},
+                {"segment": "CALI · ENVIA", "delivered": 9, "returned": 7, "delivery_rate": 56.3, "avg_ticket": 99900, "verdict": "EVITAR 🛑"},
+            ],
+        }
+
+    until_d = date.today()
+    frm_d = until_d - timedelta(days=29)
+    res = await client.call_tool("list_orders", {"from": frm_d.isoformat(), "until": until_d.isoformat(), "start": 0, "result_number": 100})
+    orders = parse_toon_items(res["raw"])
+    seg_map: dict[str, dict[str, Any]] = {}
+    for o in orders:
+        city = o.get("city", "OTRA") or "OTRA"
+        car = o.get("shipping_company", "N/A") or "N/A"
+        key = f"{city} · {car}"
+        if key not in seg_map:
+            seg_map[key] = {"segment": key, "delivered": 0, "returned": 0, "in_process": 0, "total_sum": 0.0, "count": 0}
+        st = o.get("status", "").upper()
+        seg_map[key]["count"] += 1
+        seg_map[key]["total_sum"] += float(o.get("total", 0) or 0)
+        if st == "ENTREGADO":
+            seg_map[key]["delivered"] += 1
+        elif st == "DEVOLUCION EXITOSA":
+            seg_map[key]["returned"] += 1
+        else:
+            seg_map[key]["in_process"] += 1
+
+    opps = []
+    for v in seg_map.values():
+        fin = v["delivered"] + v["returned"]
+        rate = round((v["delivered"] / fin * 100), 1) if fin > 0 else 100.0
+        verdict = "ESCALAR 🚀" if (fin >= 2 and rate >= 85) else ("EVITAR 🛑" if (fin >= 2 and rate < 70) else "MONITOREAR")
+        opps.append({
+            "segment": v["segment"],
+            "delivered": v["delivered"],
+            "returned": v["returned"],
+            "delivery_rate": rate,
+            "avg_ticket": round(v["total_sum"] / v["count"]) if v["count"] else 0,
+            "verdict": verdict,
+        })
+    opps.sort(key=lambda x: (x["delivered"], x["delivery_rate"]), reverse=True)
+    return {"mode": "live", "opportunities": opps[:12]}
+
+
 @app.get("/api/pilar4/stock-combos")
 async def get_stock_combos(demo: bool = True) -> dict[str, Any]:
     client: DropiMcpClient = _STATE["client"]

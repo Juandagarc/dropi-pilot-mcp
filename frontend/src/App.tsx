@@ -96,6 +96,7 @@ export default function App() {
 
   const [stock, setStock] = useState<any[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
+  const [opportunities, setOpportunities] = useState<any[]>([]);
   const [comboPrice, setComboPrice] = useState(279900);
   const [comboCost, setComboCost] = useState(108000);
   const [comboShip, setComboShip] = useState(18000);
@@ -130,6 +131,7 @@ export default function App() {
     fetch('/api/webhooks').then((r) => r.json()).then((d) => setWebhooks(d.webhooks || [])).catch(() => {});
     fetch(`/api/pilar2/pre-dispatch?${q}`).then((r) => r.json()).then((d) => setPreDispatch(d.items || [])).catch(() => {});
     loadPnl(isDemo);
+    fetch(`/api/opportunities?${q}`).then((r) => r.json()).then((d) => setOpportunities(d.opportunities || [])).catch(() => {});
     fetch(`/api/pilar4/stock-combos?${q}`).then((r) => r.json()).then((d) => {
       setStock(d.items || []);
       setCategories(d.categories || []);
@@ -935,6 +937,41 @@ export default function App() {
 
       {tab === 'pilar4' && (
         <div style={{ display: 'grid', gap: 18 }}>
+          {opportunities.length > 0 && (
+            <div style={cartoonCard}>
+              <h2 style={{ marginTop: 0, fontSize: 20, fontWeight: 900 }}>Scanner de Oportunidades (Órdenes Reales)</h2>
+              <p style={{ color: '#475569', fontSize: 13 }}>
+                Detecta qué combinaciones de <strong>Ciudad + Transportadora</strong> tienen mayor tasa de entrega real para escalar pauta.
+              </p>
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                  <thead>
+                    <tr style={{ borderBottom: `2.5px solid ${INK}`, textAlign: 'left' }}>
+                      <th style={{ padding: 10 }}>Ciudad · Transportadora</th>
+                      <th style={{ padding: 10 }}>Entregados</th>
+                      <th style={{ padding: 10 }}>Devueltos</th>
+                      <th style={{ padding: 10 }}>Tasa Entrega</th>
+                      <th style={{ padding: 10 }}>Ticket Prom.</th>
+                      <th style={{ padding: 10 }}>Veredicto</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {opportunities.map((op) => (
+                      <tr key={op.segment} style={{ borderBottom: '1.5px solid #E2E8F0' }}>
+                        <td style={{ padding: 10, fontWeight: 800 }}>{op.segment}</td>
+                        <td style={{ padding: 10 }}>{op.delivered}</td>
+                        <td style={{ padding: 10 }}>{op.returned}</td>
+                        <td style={{ padding: 10, fontWeight: 800 }}>{op.delivery_rate}%</td>
+                        <td style={{ padding: 10 }}>${Number(op.avg_ticket || 0).toLocaleString()}</td>
+                        <td style={{ padding: 10 }}><span style={pill(op.verdict.includes('EVITAR') ? 'RED' : op.verdict.includes('ESCALAR') ? 'GREEN' : 'YELLOW')}>{op.verdict}</span></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
           <div style={cartoonCard}>
             <h2 style={{ marginTop: 0, fontSize: 20, fontWeight: 900 }}>Pilar 4 · Todos los Productos ({stock.length}) y Categorías ({categories.length})</h2>
             {categories.length > 0 && (
