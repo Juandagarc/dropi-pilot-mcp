@@ -485,6 +485,22 @@ async def get_opportunities(demo: bool = True) -> dict[str, Any]:
     frm_d = until_d - timedelta(days=29)
     res = await client.call_tool("list_orders", {"from": frm_d.isoformat(), "until": until_d.isoformat(), "start": 0, "result_number": 100})
     orders = parse_toon_items(res["raw"])
+    # Enrich orders missing freight via get_order in parallel (bounded to first 25)
+    async def _enrich_freight(o: dict[str, Any]) -> None:
+        fr = float(o.get("shipping_amount", 0) or o.get("shipping_cost", 0) or o.get("freight", 0) or 0)
+        if fr > 0 or not o.get("id"):
+            return
+        try:
+            od = await client.call_tool("get_order", {"order_id": str(o["id"])})
+            kv = parse_toon_kv(od["raw"])
+            fr_val = float(kv.get("shipping_amount", 0) or kv.get("shipping_cost", 0) or kv.get("freight", 0) or 0)
+            if fr_val > 0:
+                o["shipping_amount"] = fr_val
+        except Exception:
+            pass
+
+    await asyncio.gather(*[_enrich_freight(o) for o in orders[:25]], return_exceptions=True)
+
     seg_map: dict[str, dict[str, Any]] = {}
     for o in orders:
         city = o.get("city", "OTRA") or "OTRA"
@@ -501,7 +517,7 @@ async def get_opportunities(demo: bool = True) -> dict[str, Any]:
             seg_map[key]["freight_cnt"] += 1
         if st == "ENTREGADO":
             seg_map[key]["delivered"] += 1
-        elif st == "DEVOLUCION EXITOSA":
+        elif "DEVOLUC" in st or "DEVUELT" in st:
             seg_map[key]["returned"] += 1
         else:
             seg_map[key]["in_process"] += 1
@@ -514,13 +530,13 @@ async def get_opportunities(demo: bool = True) -> dict[str, Any]:
         avg_freight = round(v["freight_sum"] / v["freight_cnt"]) if v["freight_cnt"] else 0
         freight_pct = round((avg_freight / avg_ticket * 100), 1) if (avg_ticket > 0 and avg_freight > 0) else 0.0
         if fin >= 2 and rate < 70:
-            verdict = "EVITAR 🛑"
+            verdict = "Pausar Ruta 🛑"
         elif freight_pct > 25:
-            verdict = "FLETE ALTO ⚠️"
+            verdict = "Flete Muy Alto ⚠️"
         elif fin >= 2 and rate >= 85:
-            verdict = "ESCALAR 🚀"
+            verdict = "Subir Pauta 🚀"
         else:
-            verdict = "MONITOREAR"
+            verdict = "Pocas Órdenes 🔍"
         opps.append({
             "segment": v["segment"],
             "delivered": v["delivered"],
