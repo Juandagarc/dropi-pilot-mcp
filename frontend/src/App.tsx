@@ -1028,14 +1028,31 @@ export default function App() {
                     placeholder="Buscar por nombre, SKU o ID (ej: her loss, triciclo, 2024557)..."
                     style={{ flex: 1, minWidth: 220, padding: '9px 12px', borderRadius: 10, border: `2px solid ${INK}`, background: '#FFFFFF', fontWeight: 600 }}
                   />
-                  <button
-                    type="button"
-                    onClick={() => setProdById((v) => !v)}
-                    title="Alternar entre búsqueda por nombre/SKU o por ID exacto"
-                    style={cartoonBtn(prodById ? '#FDE047' : '#FFFFFF', INK)}
-                  >
-                    {prodById ? 'Modo: Solo ID ✓' : 'Modo: Nombre / SKU'}
-                  </button>
+                  <div style={{ display: 'inline-flex', border: `2px solid ${INK}`, borderRadius: 10, overflow: 'hidden', background: '#FFFFFF' }}>
+                    <button
+                      type="button"
+                      onClick={() => setProdById(false)}
+                      style={{
+                        padding: '8px 12px', border: 'none', cursor: 'pointer', fontWeight: 800, fontSize: 12,
+                        background: !prodById ? '#FDE047' : '#FFFFFF',
+                        color: !prodById ? INK : '#64748B',
+                        borderRight: `2px solid ${INK}`,
+                      }}
+                    >
+                      Nombre / SKU
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setProdById(true)}
+                      style={{
+                        padding: '8px 12px', border: 'none', cursor: 'pointer', fontWeight: 800, fontSize: 12,
+                        background: prodById ? '#FDE047' : '#FFFFFF',
+                        color: prodById ? INK : '#64748B',
+                      }}
+                    >
+                      Solo ID
+                    </button>
+                  </div>
                   <button
                     type="submit"
                     disabled={searchingProds}
