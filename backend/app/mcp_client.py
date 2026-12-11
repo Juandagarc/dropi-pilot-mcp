@@ -33,10 +33,36 @@ def generate_pkce_pair() -> tuple[str, str]:
 
 
 def parse_toon_items(text: str) -> list[dict[str, str]]:
-    """Parse Dropi's compact TOON list_orders output into structured dicts."""
-    items: list[dict[str, str]] = []
+    """Parse Dropi's compact TOON output (both tabular `items[N]{cols}:` and `- key: val` formats)."""
+    import csv
+    import io
+
+    lines = text.splitlines()
+    # 1. Check for tabular TOON header: `items[N]{col1,col2,...}:`
+    for idx, line in enumerate(lines):
+        m_hdr = re.match(r'^\s*[a-zA-Z0-9_]+\[\d+\]\{([^}]+)\}:\s*$', line)
+        if m_hdr:
+            cols = [c.strip() for c in m_hdr.group(1).split(",")]
+            items: list[dict[str, str]] = []
+            for row_line in lines[idx + 1:]:
+                s = row_line.strip()
+                if not s or not (s.startswith('"') or s[0].isalnum()):
+                    if items and ":" in s and not s.startswith('"'):
+                        break
+                    continue
+                try:
+                    vals = next(csv.reader(io.StringIO(s)))
+                except Exception:
+                    continue
+                if len(vals) >= len(cols):
+                    items.append({c: vals[i].strip() for i, c in enumerate(cols)})
+            if items:
+                return items
+
+    # 2. Fallback: YAML-like `- key: val` list format
+    items = []
     cur: dict[str, str] | None = None
-    for line in text.splitlines():
+    for line in lines:
         m_start = re.match(r'^\s*-\s+([a-zA-Z0-9_]+):\s*(.*)$', line)
         if m_start:
             if cur:
