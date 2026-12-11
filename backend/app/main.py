@@ -474,7 +474,7 @@ async def get_stock_combos(demo: bool = True) -> dict[str, Any]:
         try:
             res = await client.call_tool("list_products", {})
             prods = parse_toon_items(res["raw"])
-            if prods:
+            if prods and any(p.get("name") or p.get("title") for p in prods):
                 items = []
                 for p in prods[:15]:
                     stk = int(float(p.get("stock", 0) or 0))
