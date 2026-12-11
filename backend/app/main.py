@@ -577,8 +577,8 @@ async def get_stock_combos(demo: bool = True) -> dict[str, Any]:
     client: DropiMcpClient = _STATE["client"]
     if not demo and client.access_token:
         try:
-            res = await client.call_tool("list_products", {})
-            prods = parse_toon_items(res["raw"])
+            res = await client.call_tool("list_products", {"page_size": 24, "get_stock": True, "active": True})
+            prods = parse_toon_products(res["raw"])
             if prods and any(p.get("name") or p.get("title") for p in prods):
                 items = []
                 for p in prods[:24]:
