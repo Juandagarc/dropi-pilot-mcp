@@ -957,9 +957,18 @@ export default function App() {
           {opportunities.length > 0 && (
             <div style={cartoonCard}>
               <h2 style={{ marginTop: 0, fontSize: 20, fontWeight: 900 }}>Scanner de Oportunidades (Órdenes Reales)</h2>
-              <p style={{ color: '#475569', fontSize: 13 }}>
+              <p style={{ color: '#475569', fontSize: 13, marginBottom: 8 }}>
                 Detecta qué combinaciones de <strong>Ciudad + Transportadora</strong> tienen mayor tasa de entrega real para escalar pauta.
               </p>
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12, fontSize: 11, fontWeight: 700, color: '#334155', background: '#FFF8EE', border: `2px solid ${INK}`, borderRadius: 10, padding: '8px 12px' }}>
+                <span>🚀 <strong>Subir Pauta:</strong> ≥85% entrega (≥2 órdenes)</span>
+                <span>·</span>
+                <span>⚠️ <strong>Flete Muy Alto:</strong> flete &gt;25% del ticket</span>
+                <span>·</span>
+                <span>🛑 <strong>Pausar Ruta:</strong> &lt;70% entrega (≥2 órdenes)</span>
+                <span>·</span>
+                <span>🔍 <strong>Pocas Órdenes:</strong> muestra &lt;2 órdenes</span>
+              </div>
               <div style={{ overflowX: 'auto' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                   <thead>
