@@ -506,6 +506,34 @@ async def get_opportunities(demo: bool = True) -> dict[str, Any]:
     except Exception:
         pass
 
+    # If P&L didn't yield freight, quote_shipping from main capitals (Bogota/Medellin) via MCP
+    if global_avg_freight == 0:
+        freight_cache = _STATE.setdefault("freight_cache", {})
+        if "capital_avg" in freight_cache:
+            global_avg_freight = freight_cache["capital_avg"]
+        else:
+            try:
+                quotes: list[float] = []
+                for cap in ("BOGOTA", "MEDELLIN", "CALI"):
+                    cr = await client.call_tool("search_cities", {"query": cap})
+                    c_items = parse_toon_items(cr["raw"])
+                    if c_items:
+                        cid = c_items[0].get("id")
+                        qr = await client.call_tool("quote_shipping", {
+                            "destination_city": {"id": int(cid)} if str(cid).isdigit() else {"id": cid},
+                            "products": [{"id": 2024557, "type": "SIMPLE", "price": 89900, "quantity": 1}],
+                        })
+                        q_items = parse_toon_items(qr["raw"])
+                        for qi in q_items:
+                            pr = float(qi.get("price", 0) or qi.get("precio", 0) or qi.get("total", 0) or 0)
+                            if 5000 <= pr <= 60000:
+                                quotes.append(pr)
+                if quotes:
+                    global_avg_freight = round(sum(quotes) / len(quotes))
+                    freight_cache["capital_avg"] = global_avg_freight
+            except Exception:
+                pass
+
     seg_map: dict[str, dict[str, Any]] = {}
     for o in orders:
         city = o.get("city", "OTRA") or "OTRA"
