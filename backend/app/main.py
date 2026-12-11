@@ -528,20 +528,17 @@ async def search_dropi_products(
     if not client.access_token:
         return {"mode": "demo", "items": DEMO_STOCK_COMBOS}
 
-    args: dict[str, Any] = {}
-    if q.strip():
-        if by_id and q.strip().isdigit():
-            args["id"] = int(q.strip())
-        else:
-            args["keywords"] = q.strip()
     try:
-        res = await client.call_tool("list_products", args)
+        res = await client.call_tool("list_products", {})
         prods = parse_toon_products(res["raw"])
-        if not prods and args:
-            res = await client.call_tool("list_products", {})
-            all_p = parse_toon_products(res["raw"])
-            ql = q.strip().lower()
-            prods = [p for p in all_p if ql in str(p.get("name", "")).lower() or ql in str(p.get("id", "")).lower()] or all_p
+        ql = q.strip().lower()
+        if ql:
+            prods = [
+                p for p in prods
+                if ql in str(p.get("name", "")).lower()
+                or ql in str(p.get("id", "")).lower()
+                or ql in str(p.get("category", "")).lower()
+            ]
         items = []
         for p in prods[:24]:
             stk = int(float(p.get("stock", 0) or 0))
