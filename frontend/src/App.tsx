@@ -1040,31 +1040,52 @@ export default function App() {
           </div>
 
           <div style={cartoonCard}>
-            <h3 style={{ marginTop: 0, fontWeight: 900 }}>Simulador de Combos Rentables (&ldquo;Paga 2, lleva 3&rdquo;)</h3>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12 }}>
+            <h3 style={{ marginTop: 0, fontWeight: 900 }}>Calculadora Pro de Precios COD &amp; Combos</h3>
+            <p style={{ margin: '0 0 12px', fontSize: 13, color: '#475569' }}>
+              Calcula el <strong>Precio Psicológico Recomendado (.900)</strong>, punto de equilibrio y utilidad real incluyendo pauta (CPA) y devoluciones.
+            </p>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>
               <div>
-                <div style={{ fontSize: 11, fontWeight: 800, marginBottom: 4 }}>Precio Combo (COP)</div>
-                <input type="number" value={comboPrice} onChange={(e) => setComboPrice(Number(e.target.value))} style={{ width: '100%', padding: 8, borderRadius: 10, border: `2px solid ${INK}`, background: '#FFF8EE', fontWeight: 700 }} />
-              </div>
-              <div>
-                <div style={{ fontSize: 11, fontWeight: 800, marginBottom: 4 }}>Costo Productos (COP)</div>
+                <div style={{ fontSize: 11, fontWeight: 800, marginBottom: 4 }}>Costo Proveedor (COP)</div>
                 <input type="number" value={comboCost} onChange={(e) => setComboCost(Number(e.target.value))} style={{ width: '100%', padding: 8, borderRadius: 10, border: `2px solid ${INK}`, background: '#FFF8EE', fontWeight: 700 }} />
               </div>
               <div>
-                <div style={{ fontSize: 11, fontWeight: 800, marginBottom: 4 }}>Flete Promedio (COP)</div>
+                <div style={{ fontSize: 11, fontWeight: 800, marginBottom: 4 }}>Flete Ida (COP)</div>
                 <input type="number" value={comboShip} onChange={(e) => setComboShip(Number(e.target.value))} style={{ width: '100%', padding: 8, borderRadius: 10, border: `2px solid ${INK}`, background: '#FFF8EE', fontWeight: 700 }} />
               </div>
               <div>
-                <div style={{ fontSize: 11, fontWeight: 800, marginBottom: 4 }}>% Devolución Esperada</div>
+                <div style={{ fontSize: 11, fontWeight: 800, marginBottom: 4 }}>CPA / Pauta (COP)</div>
+                <input type="number" value={calcCpa} onChange={(e) => setCalcCpa(Number(e.target.value))} style={{ width: '100%', padding: 8, borderRadius: 10, border: `2px solid ${INK}`, background: '#FFF8EE', fontWeight: 700 }} />
+              </div>
+              <div>
+                <div style={{ fontSize: 11, fontWeight: 800, marginBottom: 4 }}>% Devolución</div>
                 <input type="number" value={comboRetPct} onChange={(e) => setComboRetPct(Number(e.target.value))} style={{ width: '100%', padding: 8, borderRadius: 10, border: `2px solid ${INK}`, background: '#FFF8EE', fontWeight: 700 }} />
               </div>
-            </div>
-            <div style={{ marginTop: 14, display: 'flex', gap: 14, flexWrap: 'wrap' }}>
-              <div style={{ padding: '10px 16px', borderRadius: 12, background: '#BBF7D0', border: `2px solid ${INK}`, fontWeight: 900 }}>
-                Utilidad Esperada / Combo: ${comboExpectedNet.toLocaleString()} COP
+              <div>
+                <div style={{ fontSize: 11, fontWeight: 800, marginBottom: 4 }}>% Margen Deseado</div>
+                <input type="number" value={calcMarginPct} onChange={(e) => setCalcMarginPct(Number(e.target.value))} style={{ width: '100%', padding: 8, borderRadius: 10, border: `2px solid ${INK}`, background: '#FFF8EE', fontWeight: 700 }} />
               </div>
-              <div style={{ padding: '10px 16px', borderRadius: 12, background: '#FDE68A', border: `2px solid ${INK}`, fontWeight: 900 }}>
-                ROAS Break-Even: {comboBreakEvenRoas}x
+              <div>
+                <div style={{ fontSize: 11, fontWeight: 800, marginBottom: 4 }}>Tu Precio Actual (COP)</div>
+                <input type="number" value={comboPrice} onChange={(e) => setComboPrice(Number(e.target.value))} style={{ width: '100%', padding: 8, borderRadius: 10, border: `2px solid ${INK}`, background: '#FFF8EE', fontWeight: 700 }} />
+              </div>
+            </div>
+            <div style={{ marginTop: 14, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
+              <div style={{ padding: '12px 14px', borderRadius: 12, background: '#BAE6FD', border: `2px solid ${INK}`, fontWeight: 900 }}>
+                <div style={{ fontSize: 11 }}>PRECIO RECOMENDADO</div>
+                <div style={{ fontSize: 20 }}>${recPrice.toLocaleString()} COP</div>
+              </div>
+              <div style={{ padding: '12px 14px', borderRadius: 12, background: '#FECACA', border: `2px solid ${INK}`, fontWeight: 900 }}>
+                <div style={{ fontSize: 11 }}>PRECIO MÍNIMO (BREAK-EVEN)</div>
+                <div style={{ fontSize: 20 }}>${minPrice.toLocaleString()} COP</div>
+              </div>
+              <div style={{ padding: '12px 14px', borderRadius: 12, background: comboExpectedNet >= 0 ? '#BBF7D0' : '#FECACA', border: `2px solid ${INK}`, fontWeight: 900 }}>
+                <div style={{ fontSize: 11 }}>UTILIDAD NETA / PEDIDO</div>
+                <div style={{ fontSize: 20 }}>${comboExpectedNet.toLocaleString()} COP</div>
+              </div>
+              <div style={{ padding: '12px 14px', borderRadius: 12, background: '#FDE68A', border: `2px solid ${INK}`, fontWeight: 900 }}>
+                <div style={{ fontSize: 11 }}>ROAS BREAK-EVEN</div>
+                <div style={{ fontSize: 20 }}>{comboBreakEvenRoas}x</div>
               </div>
             </div>
           </div>
