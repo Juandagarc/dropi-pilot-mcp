@@ -97,6 +97,8 @@ export default function App() {
   const [stock, setStock] = useState<any[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
   const [opportunities, setOpportunities] = useState<any[]>([]);
+  const [freightWarning, setFreightWarning] = useState('');
+  const [catalogMeta, setCatalogMeta] = useState<any>(null);
   const [prodQuery, setProdQuery] = useState('');
   const [prodById, setProdById] = useState(false);
   const [searchingProds, setSearchingProds] = useState(false);
@@ -143,10 +145,14 @@ export default function App() {
     fetch('/api/webhooks').then((r) => r.json()).then((d) => setWebhooks(d.webhooks || [])).catch(() => {});
     fetch(`/api/pilar2/pre-dispatch?${q}`).then((r) => r.json()).then((d) => setPreDispatch(d.items || [])).catch(() => {});
     loadPnl(isDemo);
-    fetch(`/api/opportunities?${q}`).then((r) => r.json()).then((d) => setOpportunities(d.opportunities || [])).catch(() => {});
+    fetch(`/api/opportunities?${q}`).then((r) => r.json()).then((d) => {
+      setOpportunities(d.opportunities || []);
+      setFreightWarning(d.freight_warning || '');
+    }).catch(() => {});
     fetch(`/api/pilar4/stock-combos?${q}`).then((r) => r.json()).then((d) => {
       setStock(d.items || []);
       setCategories(d.categories || []);
+      setCatalogMeta(d);
     }).catch(() => {});
   };
 
@@ -960,6 +966,7 @@ export default function App() {
               <p style={{ color: '#475569', fontSize: 13, marginBottom: 8 }}>
                 Detecta qué combinaciones de <strong>Ciudad + Transportadora</strong> tienen mayor tasa de entrega real para escalar pauta.
               </p>
+              {freightWarning && <p style={{ color: '#9A3412', fontSize: 12, fontWeight: 700, background: '#FFF7ED', border: '1px solid #FDBA74', borderRadius: 8, padding: '8px 10px', margin: '0 0 8px' }}>{freightWarning}</p>}
               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12, fontSize: 11, fontWeight: 700, color: '#334155', background: '#FFF8EE', border: `2px solid ${INK}`, borderRadius: 10, padding: '8px 12px' }}>
                 <span>🚀 <strong>Subir Pauta:</strong> ≥85% entrega (≥2 órdenes)</span>
                 <span>·</span>
@@ -978,7 +985,7 @@ export default function App() {
                       <th style={{ padding: 10 }}>Devueltos</th>
                       <th style={{ padding: 10 }}>Tasa Entrega</th>
                       <th style={{ padding: 10 }}>Ticket Prom.</th>
-                      <th style={{ padding: 10 }}>Flete Prom.</th>
+                      <th style={{ padding: 10 }}>Flete cotizado</th>
                       <th style={{ padding: 10 }}>Acción Recomendada</th>
                     </tr>
                   </thead>
@@ -991,7 +998,7 @@ export default function App() {
                         <td style={{ padding: 10, fontWeight: 800 }}>{op.delivery_rate}%</td>
                         <td style={{ padding: 10 }}>${Number(op.avg_ticket || 0).toLocaleString()}</td>
                         <td style={{ padding: 10, fontWeight: 700, color: (op.freight_pct || 0) > 25 ? '#DC2626' : '#0F172A' }}>
-                          {op.avg_freight ? `$${Number(op.avg_freight).toLocaleString()} (${op.freight_pct}%)` : '—'}
+                          {op.avg_freight ? `$${Number(op.avg_freight).toLocaleString()} (${op.freight_pct}%)` : 'Sin dato real'}
                         </td>
                         <td style={{ padding: 10 }}><span style={pill(op.verdict.includes('Pausar') || op.verdict.includes('Flete') || op.verdict.includes('EVITAR') || op.verdict.includes('FLETE') ? 'RED' : op.verdict.includes('Subir') || op.verdict.includes('ESCALAR') ? 'GREEN' : 'YELLOW')}>{op.verdict}</span></td>
                       </tr>
@@ -1010,6 +1017,7 @@ export default function App() {
                   <p style={{ margin: '2px 0 0', fontSize: 12, color: '#475569' }}>
                     Busca por nombre, SKU o ID y filtra por categoría, rango de precio o stock disponible.
                   </p>
+                  {catalogMeta?.warning && <p style={{ margin: '6px 0 0', fontSize: 12, color: catalogMeta.mode === 'catalog_stale' || catalogMeta.mode === 'unavailable' ? '#9A3412' : '#475569', fontWeight: catalogMeta.mode === 'catalog_stale' ? 700 : 500 }}>{catalogMeta.warning}</p>}
                 </div>
               </div>
               <form
@@ -1028,6 +1036,7 @@ export default function App() {
                     const r = await fetch(`/api/products/search?${params.toString()}`);
                     const d = await r.json();
                     setStock(d.items || []);
+                    setCatalogMeta(d);
                   } finally {
                     setSearchingProds(false);
                   }

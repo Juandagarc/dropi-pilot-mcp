@@ -101,6 +101,7 @@ def parse_toon_products(text: str) -> list[dict[str, Any]]:
         if not m_name:
             continue
         pid = b.splitlines()[0].strip().strip('"')
+        sku = (re.search(r'\r?\n\s*(?:sku|reference|code):\s*(.+)', b) or [None, ""])[1].strip().strip('"')
         sale = (re.search(r'\r?\n\s*sale_price:\s*(\d+(?:\.\d+)?)', b) or [None, "0"])[1]
         sug = (re.search(r'\r?\n\s*suggested_price:\s*(\d+(?:\.\d+)?)', b) or [None, sale])[1]
         stk = (re.search(r'\r?\n\s*stock:\s*(\d+)', b) or [None, "0"])[1]
@@ -108,13 +109,22 @@ def parse_toon_products(text: str) -> list[dict[str, Any]]:
         m_gal = re.search(r'gallery\[\d+\]\{urlS3\}:([\s\S]*?)(?:\r?\n\s*(?:variations|categories|attributes)\b|\Z)', b)
         images = re.findall(r'https?://[^\s"]+', m_gal.group(1)) if m_gal else []
         img = images[0] if images else ""
+        m_type = re.search(r'\r?\n\s*(?:type|product_type|ptype|tipo):\s*["\']?([A-Za-z_]+)', b)
+        m_variations = re.search(r'\r?\n\s*variations\[(\d+)\]', b)
+        product_type = m_type.group(1).upper() if m_type else (
+            "VARIABLE" if m_variations and int(m_variations.group(1)) > 0 else "SIMPLE"
+        )
+        if product_type not in ("SIMPLE", "VARIABLE", "COMBO"):
+            product_type = "VARIABLE" if m_variations and int(m_variations.group(1)) > 0 else "SIMPLE"
         out.append({
             "id": pid,
+            "sku": "" if sku.lower() in ("null", "none") else sku,
             "name": m_name.group(1).strip().strip('"'),
             "sale_price": float(sale),
             "suggested_price": float(sug),
             "stock": int(stk),
             "category": cat,
+            "type": product_type,
             "image_url": img,
             "images": images,
         })
@@ -142,8 +152,13 @@ class DropiMcpClient:
         self.access_token = access_token
         self.read_only_lock = read_only_lock
         self.session_id: str | None = None
+        self._request_id = int(time.time() * 1000) % 100000
         self._resource_cache: dict[str, tuple[float, Any]] = {}
         self._cache_ttl = 86400.0  # 24h cache for static dropi:// resources
+
+    def _next_request_id(self) -> int:
+        self._request_id = (self._request_id + 1) % 100000
+        return self._request_id
 
     def _headers(self) -> dict[str, str]:
         if not self.access_token:
@@ -210,7 +225,7 @@ class DropiMcpClient:
             await self.initialize()
         res = await self._post({
             "jsonrpc": "2.0",
-            "id": int(time.time() * 1000) % 100000,
+            "id": self._next_request_id(),
             "method": "tools/call",
             "params": {"name": name, "arguments": arguments or {}},
         })
@@ -218,6 +233,21 @@ class DropiMcpClient:
             raise RuntimeError(res["error"].get("message", "Error en Dropi MCP"))
         content = res.get("result", {}).get("content", [])
         text = content[0].get("text", "") if content else ""
+        if name == "list_products" and res.get("result", {}).get("isError"):
+            # Dropi can return a stale session bound to a different account role.
+            # Re-initialize once before declaring the catalog unavailable.
+            self.session_id = None
+            await self.initialize()
+            res = await self._post({
+                "jsonrpc": "2.0",
+                "id": self._next_request_id(),
+                "method": "tools/call",
+                "params": {"name": name, "arguments": arguments or {}},
+            })
+            if "error" in res:
+                raise RuntimeError(res["error"].get("message", "Error en Dropi MCP"))
+            content = res.get("result", {}).get("content", [])
+            text = content[0].get("text", "") if content else ""
         return {"raw": text, "result": res.get("result", {})}
 
     async def read_resource(self, uri: str) -> Any:
@@ -229,7 +259,7 @@ class DropiMcpClient:
             await self.initialize()
         res = await self._post({
             "jsonrpc": "2.0",
-            "id": int(now * 1000) % 100000,
+            "id": self._next_request_id(),
             "method": "resources/read",
             "params": {"uri": uri},
         })

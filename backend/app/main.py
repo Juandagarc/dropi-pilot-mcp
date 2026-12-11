@@ -3,7 +3,10 @@ from __future__ import annotations
 
 import asyncio
 import os
-from datetime import date, timedelta
+import re
+import time
+import unicodedata
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -50,6 +53,220 @@ _STATE: dict[str, Any] = {
     "webhooks": [],
     "webhook_deliveries": [],
 }
+
+
+def _dropi_catalog_cache(
+    q: str = "",
+    *,
+    by_id: bool = False,
+    category: str = "",
+    min_price: float | None = None,
+    max_price: float | None = None,
+    only_stock: bool = False,
+) -> dict[str, Any] | None:
+    """Read the last Dropi catalog sync from Marketia without presenting it as live data."""
+    db_url = os.getenv("MARKETIA_DB_URL")
+    if not db_url:
+        return None
+    conn = None
+    try:
+        import psycopg2
+
+        conn = psycopg2.connect(db_url, connect_timeout=5)
+        conn.set_session(readonly=True, autocommit=True)
+        cur = conn.cursor()
+        cur.execute("SET statement_timeout TO '5s'")
+        cur.execute(
+            "SELECT max(sincronizado_at) FROM dropi_mcp_productos "
+            "WHERE organization_id = 21 AND activo IS TRUE"
+        )
+        synced_at = cur.fetchone()[0]
+        if not synced_at:
+            cur.close()
+            conn.close()
+            return None
+
+        where = ["organization_id = 21", "activo IS TRUE"]
+        args: list[Any] = []
+        if by_id:
+            if not q.strip().isdigit():
+                cur.close()
+                conn.close()
+                return {"mode": "catalog_stale", "items": [], "as_of": synced_at.isoformat(), "warning": _catalog_stale_warning(synced_at)}
+            where.append("dropi_product_id::text = %s")
+            args.append(q.strip())
+        elif q.strip():
+            where.append("(nombre ILIKE %s OR COALESCE(sku, '') ILIKE %s OR dropi_product_id::text = %s)")
+            needle = f"%{q.strip()}%"
+            args.extend((needle, needle, q.strip()))
+        if category.strip():
+            where.append("COALESCE(categoria, '') ILIKE %s")
+            args.append(f"%{category.strip()}%")
+        if min_price is not None and min_price > 0:
+            where.append("COALESCE(precio_proveedor, 0) >= %s")
+            args.append(min_price)
+        if max_price is not None and max_price > 0:
+            where.append("COALESCE(precio_proveedor, 0) <= %s")
+            args.append(max_price)
+        if only_stock:
+            where.append("COALESCE(stock, 0) > 0")
+
+        cur.execute(
+            "SELECT dropi_product_id, nombre, sku, categoria, precio_proveedor, precio_sugerido, "
+            "stock, sincronizado_at FROM dropi_mcp_productos WHERE " + " AND ".join(where) +
+            " ORDER BY CASE WHEN dropi_product_id::text = %s THEN 0 ELSE 1 END, stock DESC NULLS LAST, nombre LIMIT 24",
+            args + [q.strip()],
+        )
+        rows = cur.fetchall()
+        cur.close()
+        conn.close()
+
+        age_seconds = max(0.0, (datetime.now(timezone.utc) - synced_at).total_seconds())
+        stale = age_seconds > 24 * 60 * 60
+        items = []
+        for pid, name, sku, cat, cost, suggested, stock, row_synced in rows:
+            stock_n = int(stock or 0)
+            cost_n = float(cost or 0)
+            suggested_n = float(suggested or 0)
+            items.append({
+                "id": str(pid),
+                "name": name or "Producto",
+                "sku": sku or "",
+                "stock": stock_n,
+                "daily_velocity": 0,
+                "days_left": None,
+                "sale_price": cost_n,
+                "suggested_price": suggested_n,
+                "cost": cost_n,
+                "image_url": "",
+                "images": [],
+                "category": cat or "Dropi",
+                "status": "CRITICAL" if stock_n <= 8 else ("LOW_STOCK" if stock_n <= 20 else "OK"),
+                "as_of": row_synced.isoformat() if row_synced else synced_at.isoformat(),
+                "is_stale": stale,
+            })
+        return {
+            "mode": "catalog_stale" if stale else "catalog_cache",
+            "items": items,
+            "as_of": synced_at.isoformat(),
+            "warning": _catalog_stale_warning(synced_at) if stale else "Catálogo obtenido de la última sincronización de Dropi en Marketia.",
+        }
+    except Exception:
+        return None
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def _catalog_stale_warning(synced_at: datetime) -> str:
+    age_days = max(0, (datetime.now(timezone.utc) - synced_at).days)
+    return (
+        f"El catálogo de Dropi quedó sincronizado hace {age_days} días. "
+        "El MCP no está entregando el catálogo para esta cuenta; verifica stock y precio en Dropi antes de usar estos datos."
+    )
+
+
+def _normalize_label(value: str) -> str:
+    normalized = unicodedata.normalize("NFKD", str(value)).casefold()
+    return "".join(ch for ch in normalized if not unicodedata.combining(ch) and ch.isalnum())
+
+
+async def _reference_shipping_product(client: DropiMcpClient) -> dict[str, Any] | None:
+    """Use a currently stocked, single Her Loss item as the scanner's comparable quote basis."""
+    try:
+        res = await client.call_tool("list_products", {
+            "search": "HER LOSS", "page_size": 24, "get_stock": True, "active": True,
+        })
+        if res.get("result", {}).get("isError"):
+            return None
+        products = parse_toon_products(res["raw"])
+        candidates = [
+            p for p in products
+            if "her loss" in str(p.get("name", "")).casefold()
+            and p.get("type") == "SIMPLE"
+            and int(float(p.get("stock", 0) or 0)) > 0
+            and float(p.get("sale_price", 0) or 0) > 0
+            and not re.search(r"(?:^|\s)(?:kit|combo|pack|estuche|caja|d[uú]o|tr[ií]o|x\s*[23])(?:\s|$)|\+", str(p.get("name", "")), re.I)
+        ]
+        if not candidates:
+            return None
+        candidates.sort(key=lambda p: (
+            0 if "100ml" in str(p.get("name", "")).casefold().replace(" ", "") else 1,
+            0 if "original" in str(p.get("name", "")).casefold() else 1,
+            len(str(p.get("name", ""))),
+        ))
+        p = candidates[0]
+        return {
+            "id": int(p["id"]),
+            "name": str(p.get("name", "Her Loss")),
+            "type": p.get("type", "SIMPLE"),
+            "price": float(p["sale_price"]),
+        }
+    except Exception:
+        return None
+
+
+async def _quote_city_rates(
+    client: DropiMcpClient, city_name: str, product: dict[str, Any], sale_price: float,
+) -> dict[str, float]:
+    """Return current COD rates by carrier, cached for 24 hours per city, product, and order value."""
+    city_key = _normalize_label(city_name)
+    quote_cache = _STATE.setdefault("freight_cache", {})
+    cache_key = f"{product['id']}:{product['type']}:{sale_price}:{city_key}"
+    now = time.monotonic()
+    cached = quote_cache.get(cache_key)
+    if cached and cached["expires_at"] > now:
+        return cached["rates"]
+
+    city_cache = _STATE.setdefault("city_cache", {})
+    city_entry = city_cache.get(city_key)
+    if not city_entry or city_entry["expires_at"] <= now:
+        city_res = await client.call_tool("search_cities", {"name": city_name})
+        if city_res.get("result", {}).get("isError"):
+            return {}
+        cities = parse_toon_items(city_res["raw"])
+        exact = next((c for c in cities if _normalize_label(c.get("name", "")) == city_key), None)
+        if exact is None:
+            exact = next((c for c in cities if _normalize_label(c.get("name", "")).startswith(city_key)), None)
+        if exact is None or not exact.get("id"):
+            return {}
+        city_entry = {"expires_at": now + 86400, "city": exact}
+        city_cache[city_key] = city_entry
+    city = city_entry["city"]
+    city_id = int(city["id"]) if str(city["id"]).isdigit() else city["id"]
+    args = {
+        "cash_on_delivery": True,
+        "destination_city": {
+            "id": city_id,
+            "dane_code": city.get("cod_dane") or city.get("dane_code") or "",
+            "zip_code": city.get("zip_code") or "",
+        },
+        "products": [{"id": product["id"], "type": product["type"], "price": sale_price, "quantity": 1}],
+    }
+    try:
+        quote_res = await client.call_tool("quote_shipping", args)
+        if quote_res.get("result", {}).get("isError"):
+            return {}
+        options = parse_toon_items(quote_res["raw"])
+        rates: dict[str, float] = {}
+        for option in options:
+            carrier = option.get("carrier") or option.get("transportadora") or option.get("distribution_company") or ""
+            cost = next((option.get(k) for k in ("shipping_cost", "price", "cost", "flete", "shipping_price") if option.get(k)), None)
+            error = option.get("error")
+            if not carrier or error not in (None, "", "null", "None") or cost is None:
+                continue
+            try:
+                amount = float(str(cost).replace(",", ""))
+            except ValueError:
+                continue
+            if amount > 0:
+                key = _normalize_label(carrier)
+                rates[key] = min(amount, rates.get(key, amount))
+        if rates:
+            quote_cache[cache_key] = {"expires_at": now + 86400, "rates": rates}
+        return rates
+    except Exception:
+        return {}
 
 
 def _autoload_qilian_token() -> None:
@@ -472,7 +689,7 @@ async def get_pnl(
 @app.get("/api/opportunities")
 async def get_opportunities(demo: bool = True) -> dict[str, Any]:
     client: DropiMcpClient = _STATE["client"]
-    if demo or not client.access_token:
+    if demo:
         return {
             "mode": "demo",
             "opportunities": [
@@ -481,62 +698,27 @@ async def get_opportunities(demo: bool = True) -> dict[str, Any]:
                 {"segment": "CALI · ENVIA", "delivered": 9, "returned": 7, "delivery_rate": 56.3, "avg_ticket": 99900, "verdict": "EVITAR 🛑"},
             ],
         }
+    if not client.access_token:
+        return {"mode": "disconnected", "opportunities": [], "warning": "Conecta Dropi para consultar rutas reales."}
 
     until_d = date.today()
     frm_d = until_d - timedelta(days=29)
     try:
-        res = await client.call_tool("list_orders", {"from": frm_d.isoformat(), "until": until_d.isoformat(), "start": 0, "result_number": 100})
-        orders = parse_toon_items(res["raw"])
+        orders: list[dict[str, str]] = []
+        start = 0
+        while start < 500:
+            res = await client.call_tool("list_orders", {
+                "from": frm_d.isoformat(), "until": until_d.isoformat(), "start": start, "result_number": 100,
+            })
+            if res.get("result", {}).get("isError"):
+                raise RuntimeError(res["raw"][:200] or "Dropi rechazó la consulta de órdenes.")
+            batch = parse_toon_items(res["raw"])
+            orders.extend(batch)
+            if len(batch) < 100:
+                break
+            start += len(batch)
     except Exception as exc:
         return {"mode": "error", "error": str(exc), "opportunities": []}
-    # Fetch real global average freight from calculate_pnl (last 30 days)
-    global_avg_freight = 0
-    try:
-        end_d = date.today()
-        start_d = end_d - timedelta(days=30)
-        pnl_res = await client.call_tool("calculate_pnl", {
-            "start_date": start_d.isoformat(),
-            "end_date": end_d.isoformat(),
-        })
-        pnl_kv = parse_toon_kv(pnl_res["raw"])
-        ship_tot = float(pnl_kv.get("total_shipping", 0) or pnl_kv.get("shipping_cost", 0) or pnl_kv.get("shipping", 0) or 0)
-        ord_cnt = int(float(pnl_kv.get("total_orders", 0) or pnl_kv.get("orders_count", 0) or len(orders) or 1))
-        if ship_tot > 0 and ord_cnt > 0:
-            global_avg_freight = round(ship_tot / ord_cnt)
-    except Exception:
-        pass
-
-    # If P&L didn't yield freight, quote_shipping from main capitals (Bogota/Medellin) via MCP
-    if global_avg_freight == 0:
-        freight_cache = _STATE.setdefault("freight_cache", {})
-        if "capital_avg" in freight_cache:
-            global_avg_freight = freight_cache["capital_avg"]
-        else:
-            try:
-                quotes: list[float] = []
-                for cap in ("BOGOTA", "MEDELLIN", "CALI"):
-                    cr = await client.call_tool("search_cities", {"query": cap})
-                    c_items = parse_toon_items(cr["raw"])
-                    if c_items:
-                        c0 = c_items[0]
-                        dest_city: dict[str, Any] = {"id": int(c0["id"]) if str(c0.get("id", "")).isdigit() else c0.get("id")}
-                        if c0.get("dane_code"):
-                            dest_city["dane_code"] = str(c0["dane_code"])
-                        if c0.get("zip_code"):
-                            dest_city["zip_code"] = str(c0["zip_code"])
-                        qr = await client.call_tool("quote_shipping", {
-                            "destination_city": dest_city,
-                            "products": [{"id": 2024557, "type": "SIMPLE", "price": 89900, "quantity": 1}],
-                        })
-                        q_items = parse_toon_items(qr["raw"])
-                        for qi in q_items:
-                            pr = float(qi.get("price", 0) or qi.get("precio", 0) or qi.get("total", 0) or 0)
-                            if 5000 <= pr <= 60000:
-                                quotes.append(pr)
-                global_avg_freight = round(sum(quotes) / len(quotes)) if quotes else 18500
-                freight_cache["capital_avg"] = global_avg_freight
-            except Exception:
-                global_avg_freight = 18500
 
     seg_map: dict[str, dict[str, Any]] = {}
     for o in orders:
@@ -548,7 +730,10 @@ async def get_opportunities(demo: bool = True) -> dict[str, Any]:
         st = o.get("status", "").upper()
         seg_map[key]["count"] += 1
         seg_map[key]["total_sum"] += float(o.get("total", 0) or 0)
-        fr = float(o.get("shipping_amount", 0) or o.get("shipping_cost", 0) or o.get("freight", 0) or 0)
+        fr = float(
+            o.get("shipping_amount", 0) or o.get("shipping_cost", 0) or o.get("freight", 0)
+            or o.get("shipping", 0) or o.get("shipping_price", 0) or o.get("flete", 0) or 0
+        )
         if fr > 0:
             seg_map[key]["freight_sum"] += fr
             seg_map[key]["freight_cnt"] += 1
@@ -564,12 +749,14 @@ async def get_opportunities(demo: bool = True) -> dict[str, Any]:
         fin = v["delivered"] + v["returned"]
         rate = round((v["delivered"] / fin * 100), 1) if fin > 0 else 100.0
         avg_ticket = round(v["total_sum"] / v["count"]) if v["count"] else 0
-        avg_freight = round(v["freight_sum"] / v["freight_cnt"]) if v["freight_cnt"] else global_avg_freight
-        freight_pct = round((avg_freight / avg_ticket * 100), 1) if (avg_ticket > 0 and avg_freight > 0) else 0.0
+        avg_freight = round(v["freight_sum"] / v["freight_cnt"]) if v["freight_cnt"] else None
+        freight_pct = round((avg_freight / avg_ticket * 100), 1) if (avg_ticket > 0 and avg_freight) else None
         if fin >= 2 and rate < 70:
             verdict = "Pausar Ruta 🛑"
-        elif freight_pct > 25:
+        elif freight_pct is not None and freight_pct > 25:
             verdict = "Flete Muy Alto ⚠️"
+        elif avg_freight is None:
+            verdict = "Flete sin dato ⚠️"
         elif fin >= 2 and rate >= 85:
             verdict = "Subir Pauta 🚀"
         else:
@@ -583,9 +770,61 @@ async def get_opportunities(demo: bool = True) -> dict[str, Any]:
             "avg_freight": avg_freight,
             "freight_pct": freight_pct,
             "verdict": verdict,
+            "freight_source": "orders" if avg_freight is not None else None,
         })
     opps.sort(key=lambda x: (x["delivered"], x["delivery_rate"]), reverse=True)
-    return {"mode": "live", "opportunities": opps[:12]}
+    opps = opps[:12]
+    missing = [row for row in opps if row["avg_freight"] is None]
+    quote_product = await _reference_shipping_product(client) if missing else None
+    if quote_product:
+        semaphore = asyncio.Semaphore(3)
+
+        async def quote_one(row: dict[str, Any]) -> tuple[str, dict[str, float]]:
+            city = row["segment"].split(" · ", 1)[0]
+            async with semaphore:
+                return row["segment"], await _quote_city_rates(client, city, quote_product, row["avg_ticket"])
+
+        quoted = dict(await asyncio.gather(*(quote_one(row) for row in missing)))
+        for row in missing:
+            city, carrier = row["segment"].split(" · ", 1)
+            rate = quoted.get(row["segment"], {}).get(_normalize_label(carrier))
+            if rate:
+                row["avg_freight"] = round(rate)
+                row["freight_pct"] = round(rate / row["avg_ticket"] * 100, 1) if row["avg_ticket"] else None
+                row["freight_source"] = "quote_reference"
+
+    for row in opps:
+        fin = row["delivered"] + row["returned"]
+        if fin >= 2 and row["delivery_rate"] < 70:
+            row["verdict"] = "Pausar Ruta 🛑"
+        elif row["freight_pct"] is not None and row["freight_pct"] > 25:
+            row["verdict"] = "Flete Muy Alto ⚠️"
+        elif row["avg_freight"] is None:
+            row["verdict"] = "Flete sin dato ⚠️"
+        elif fin >= 2 and row["delivery_rate"] >= 85:
+            row["verdict"] = "Subir Pauta 🚀"
+        else:
+            row["verdict"] = "Pocas Órdenes 🔍"
+
+    missing = [row for row in opps if row["avg_freight"] is None]
+    if quote_product:
+        warning = (
+            f"Flete cotizado en Dropi para 1 unidad de «{quote_product['name']}» contraentrega, con el valor promedio del pedido de cada ruta. "
+            "Es una referencia por ciudad y transportadora, no el promedio cobrado en pedidos; el costo varía según producto y cantidad."
+        )
+        if missing:
+            warning += f" No hubo cotización disponible para {len(missing)} de las 12 rutas mostradas."
+    elif missing:
+        warning = "No se obtuvo una cotización actual con un producto Her Loss disponible; el Scanner deja el flete sin dato y no inventa una tarifa."
+    else:
+        warning = None
+    return {
+        "mode": "live",
+        "opportunities": opps,
+        "freight_warning": warning,
+        "freight_basis": quote_product["name"] if quote_product else None,
+        "freight_cache_hours": 24,
+    }
 
 
 @app.get("/api/products/search")
@@ -599,7 +838,8 @@ async def search_dropi_products(
 ) -> dict[str, Any]:
     client: DropiMcpClient = _STATE["client"]
     if not client.access_token:
-        return {"mode": "demo", "items": DEMO_STOCK_COMBOS}
+        cached = _dropi_catalog_cache(q, by_id=by_id, category=category, min_price=min_price, max_price=max_price, only_stock=only_stock)
+        return cached or {"mode": "disconnected", "items": [], "warning": "Conecta Dropi para buscar productos."}
 
     try:
         ql = q.strip()
@@ -613,7 +853,12 @@ async def search_dropi_products(
         if max_price is not None and max_price > 0:
             args["max_price"] = max_price
         res = await client.call_tool("list_products", args)
+        if res.get("result", {}).get("isError"):
+            cached = _dropi_catalog_cache(q, by_id=by_id, category=category, min_price=min_price, max_price=max_price, only_stock=only_stock)
+            return cached or {"mode": "unavailable", "items": [], "warning": "Dropi rechazó la búsqueda del catálogo y no hay una copia local disponible."}
         prods = parse_toon_products(res["raw"])
+        if by_id:
+            prods = [p for p in prods if ql.isdigit() and str(p.get("id", "")) == ql]
         if only_stock:
             prods = [p for p in prods if int(float(p.get("stock", 0) or 0)) > 0]
         items = []
@@ -624,6 +869,7 @@ async def search_dropi_products(
             st = "CRITICAL" if stk <= 8 else ("LOW_STOCK" if stk <= 20 else "OK")
             items.append({
                 "id": p.get("id", ""),
+                "sku": p.get("sku", ""),
                 "name": p.get("name", "Producto"),
                 "stock": stk,
                 "daily_velocity": 2.0,
@@ -636,17 +882,24 @@ async def search_dropi_products(
                 "category": p.get("category", "Dropi"),
                 "status": st,
             })
-        return {"mode": "live", "items": items}
+        return {"mode": "live", "items": items, "as_of": datetime.now(timezone.utc).isoformat()}
     except Exception as exc:
+        cached = _dropi_catalog_cache(q, by_id=by_id, category=category, min_price=min_price, max_price=max_price, only_stock=only_stock)
+        if cached:
+            return cached
         return {"mode": "error", "error": str(exc), "items": []}
 
 
 @app.get("/api/pilar4/stock-combos")
 async def get_stock_combos(demo: bool = True) -> dict[str, Any]:
     client: DropiMcpClient = _STATE["client"]
-    if not demo and client.access_token:
+    if demo:
+        return {"mode": "demo", "items": DEMO_STOCK_COMBOS}
+    if client.access_token:
         try:
             res = await client.call_tool("list_products", {"page_size": 24, "get_stock": True, "active": True})
+            if res.get("result", {}).get("isError"):
+                raise RuntimeError("Dropi rechazó la consulta del catálogo.")
             prods = parse_toon_products(res["raw"])
             if prods and any(p.get("name") or p.get("title") for p in prods):
                 items = []
@@ -672,52 +925,11 @@ async def get_stock_combos(demo: bool = True) -> dict[str, Any]:
         except Exception:
             pass
 
-    db_url = os.getenv("MARKETIA_DB_URL")
-    if db_url:
-        try:
-            import psycopg2
-            conn = psycopg2.connect(db_url)
-            cur = conn.cursor()
-            cur.execute("""
-                SELECT id, title, COALESCE(price_min, 0), COALESCE(stock_quantity, 25), COALESCE(image_url, '')
-                FROM shopify_products
-                WHERE organization_id = 21 AND title IS NOT NULL
-                ORDER BY id DESC
-                LIMIT 200
-            """)
-            rows = cur.fetchall()
-            conn.close()
-            cats: list[str] = []
-            if client.access_token:
-                try:
-                    cres = await client.call_tool("list_categories", {})
-                    cats = [c.get("name", "") for c in parse_toon_items(cres["raw"]) if c.get("name")]
-                except Exception:
-                    pass
-            if rows:
-                items = []
-                for pid, title, price, stk, img_u in rows:
-                    stk_i = int(stk or 0)
-                    st = "CRITICAL" if stk_i <= 8 else ("LOW_STOCK" if stk_i <= 20 else "OK")
-                    p_venta = float(price or 0)
-                    p_prov = round(p_venta * 0.36)
-                    items.append({
-                        "id": pid,
-                        "name": title,
-                        "stock": stk_i,
-                        "daily_velocity": 2.5,
-                        "days_left": round(stk_i / 2.5, 1),
-                        "sale_price": p_prov,
-                        "suggested_price": p_venta,
-                        "cost": p_prov,
-                        "image_url": img_u or "",
-                        "status": st,
-                    })
-                return {"mode": "catalog_db", "items": items, "categories": cats}
-        except Exception:
-            pass
-
-    return {"mode": "demo", "items": DEMO_STOCK_COMBOS}
+    cached = _dropi_catalog_cache()
+    if cached:
+        cached["categories"] = sorted({item["category"] for item in cached["items"] if item.get("category")})
+        return cached
+    return {"mode": "unavailable", "items": [], "warning": "No hay catálogo Dropi vigente ni una copia local disponible."}
 
 
 @app.post("/api/swagger/call")
