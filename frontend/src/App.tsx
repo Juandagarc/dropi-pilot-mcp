@@ -97,6 +97,9 @@ export default function App() {
   const [stock, setStock] = useState<any[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
   const [opportunities, setOpportunities] = useState<any[]>([]);
+  const [prodQuery, setProdQuery] = useState('');
+  const [prodById, setProdById] = useState(false);
+  const [searchingProds, setSearchingProds] = useState(false);
   const [comboPrice, setComboPrice] = useState(279900);
   const [comboCost, setComboCost] = useState(108000);
   const [comboShip, setComboShip] = useState(18000);
@@ -981,7 +984,37 @@ export default function App() {
           )}
 
           <div style={cartoonCard}>
-            <h2 style={{ marginTop: 0, fontSize: 20, fontWeight: 900 }}>Pilar 4 · Todos los Productos ({stock.length}) y Categorías ({categories.length})</h2>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+              <h2 style={{ margin: 0, fontSize: 20, fontWeight: 900 }}>Pilar 4 · Traer desde Dropi ({stock.length})</h2>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                <input
+                  value={prodQuery}
+                  onChange={(e) => setProdQuery(e.target.value)}
+                  placeholder="Nombre, SKU o ID: her loss, 2024557…"
+                  style={{ padding: '8px 12px', borderRadius: 10, border: `2px solid ${INK}`, background: '#FFF8EE', width: 240, fontWeight: 600 }}
+                />
+                <button type="button" onClick={() => setProdById((v) => !v)} style={cartoonBtn(prodById ? '#FDE047' : '#FFF8EE', INK)}>
+                  {prodById ? 'Por ID ✓' : 'Por Nombre'}
+                </button>
+                <button
+                  type="button"
+                  disabled={searchingProds}
+                  onClick={async () => {
+                    setSearchingProds(true);
+                    try {
+                      const r = await fetch(`/api/products/search?q=${encodeURIComponent(prodQuery)}&by_id=${prodById}`);
+                      const d = await r.json();
+                      if (d.items?.length) setStock(d.items);
+                    } finally {
+                      setSearchingProds(false);
+                    }
+                  }}
+                  style={cartoonBtn(DROPI_ORANGE, '#FFFFFF')}
+                >
+                  {searchingProds ? 'Buscando...' : 'Buscar en Dropi'}
+                </button>
+              </div>
+            </div>
             {categories.length > 0 && (
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 14 }}>
                 {categories.map((c) => (

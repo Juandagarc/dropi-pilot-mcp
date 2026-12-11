@@ -518,6 +518,48 @@ async def get_opportunities(demo: bool = True) -> dict[str, Any]:
     return {"mode": "live", "opportunities": opps[:12]}
 
 
+@app.get("/api/products/search")
+async def search_dropi_products(
+    q: str = "",
+    by_id: bool = False,
+) -> dict[str, Any]:
+    client: DropiMcpClient = _STATE["client"]
+    if not client.access_token:
+        return {"mode": "demo", "items": DEMO_STOCK_COMBOS}
+
+    args: dict[str, Any] = {}
+    if q.strip():
+        if by_id and q.strip().isdigit():
+            args["id"] = int(q.strip())
+        else:
+            args["keywords"] = q.strip()
+    try:
+        res = await client.call_tool("list_products", args)
+        prods = parse_toon_items(res["raw"])
+        items = []
+        for p in prods[:24]:
+            stk = int(float(p.get("stock", 0) or 0))
+            sp = float(p.get("sale_price", 0) or 0)
+            sug = float(p.get("suggested_price", 0) or sp * 1.6)
+            st = "CRITICAL" if stk <= 8 else ("LOW_STOCK" if stk <= 20 else "OK")
+            items.append({
+                "id": p.get("id", ""),
+                "name": p.get("name", "Producto"),
+                "stock": stk,
+                "daily_velocity": 2.0,
+                "days_left": round(stk / 2.0, 1),
+                "sale_price": sp,
+                "suggested_price": sug,
+                "cost": sp,
+                "image_url": p.get("image_url", ""),
+                "category": p.get("category", "Dropi"),
+                "status": st,
+            })
+        return {"mode": "live", "items": items}
+    except Exception as exc:
+        return {"mode": "error", "error": str(exc), "items": []}
+
+
 @app.get("/api/pilar4/stock-combos")
 async def get_stock_combos(demo: bool = True) -> dict[str, Any]:
     client: DropiMcpClient = _STATE["client"]
