@@ -97,13 +97,15 @@ DEMO_PNL = {
 DEMO_STOCK_COMBOS = [
     {
         "id": 2024557,
-        "name": "Perfume Her Loss Feromonas 100ml",
+        "name": "Her Loss Feromonas (Glowtiva)",
         "stock": 45,
         "daily_velocity": 4.2,
         "days_left": 10.7,
-        "sale_price": 32000,
+        "sale_price": 22000,
         "suggested_price": 99900,
-        "cost": 32000,
+        "cost": 22000,
+        "category": "Belleza",
+        "image_url": "https://d39ru7awumhhs2.cloudfront.net/colombia/products/2100294/1772727441PHANTON%201.jpeg",
         "status": "OK",
     },
     {
