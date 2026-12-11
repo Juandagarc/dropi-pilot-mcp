@@ -492,8 +492,7 @@ async def get_opportunities(demo: bool = True) -> dict[str, Any]:
     # Fetch real global average freight from calculate_pnl (last 30 days)
     global_avg_freight = 0
     try:
-        from datetime import datetime, timedelta
-        end_d = datetime.utcnow().date()
+        end_d = date.today()
         start_d = end_d - timedelta(days=30)
         pnl_res = await client.call_tool("calculate_pnl", {
             "start_date": start_d.isoformat(),
