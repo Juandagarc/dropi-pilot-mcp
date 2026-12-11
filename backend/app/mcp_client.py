@@ -38,9 +38,9 @@ def parse_toon_items(text: str) -> list[dict[str, str]]:
     import io
 
     lines = text.splitlines()
-    # 1. Check for tabular TOON header: `items[N]{col1,col2,...}:`
+    # 1. Check for tabular TOON header with >=2 columns: `items[N]{col1,col2,...}:`
     for idx, line in enumerate(lines):
-        m_hdr = re.match(r'^\s*[a-zA-Z0-9_]+\[\d+\]\{([^}]+)\}:\s*$', line)
+        m_hdr = re.match(r'^\s*[a-zA-Z0-9_]+\[\d+\]\{([^}]+,[^}]+)\}:\s*$', line)
         if m_hdr:
             cols = [c.strip() for c in m_hdr.group(1).split(",")]
             items: list[dict[str, str]] = []
