@@ -105,6 +105,7 @@ export default function App() {
   const [swaggerTool, setSwaggerTool] = useState('list_orders');
   const [swaggerArgs, setSwaggerArgs] = useState(TOOL_DEFAULTS.list_orders);
   const [swaggerOut, setSwaggerOut] = useState('');
+  const [swaggerViewRaw, setSwaggerViewRaw] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const [orders, setOrders] = useState<any[]>([]);
@@ -1041,75 +1042,151 @@ export default function App() {
         </div>
       )}
 
-      {tab === 'pilar5' && (
-        <div style={cartoonCard}>
-          <h2 style={{ marginTop: 0, fontSize: 20, fontWeight: 900 }}>Pilar 5 · Dev Hub Swagger Live & MCP Wrapper</h2>
-          <div style={{ padding: 12, borderRadius: 12, background: '#FFF8EE', border: `2px solid ${INK}`, marginBottom: 14, fontSize: 13 }}>
-            <strong>Endpoint MCP Wrapper (Claude / Cursor / ChatGPT):</strong>{' '}
-            <code>{`${window.location.origin}/mcp`}</code>
-            <div style={{ marginTop: 4, color: '#475569', fontSize: 12 }}>
-              Expone las 4 Super-Tools (<code>safe_create_order</code>, <code>analyze_real_pnl</code>, <code>pre_dispatch_audit</code>, <code>carrier_city_blacklist</code>) + proxy seguro a las 11 herramientas de Dropi.
+      {tab === 'pilar5' && (() => {
+        const TOOL_NOTES: Record<string, string> = {
+          list_orders: 'Lista órdenes por rango de fechas (máx. 30 días por llamada en Dropi).',
+          get_order: 'Consulta la ficha completa de un pedido por su ID.',
+          get_customer_fingerprint_profile: 'Huella digital del comprador por celular (probabilidad de entrega y devolución).',
+          quote_shipping: 'Cotiza flete contraentrega por ciudad y productos.',
+          search_cities: 'Busca ciudades por nombre en Dropi.',
+          list_products: '⚠️ Solo habilitada para cuentas Proveedor; únicamente lista productos propios del proveedor (no el catálogo global de Dropi).',
+          list_carriers: 'Lista transportadoras disponibles en Dropi.',
+          list_departments: 'Lista departamentos/estados soportados.',
+          list_statuses: 'Catálogo oficial de estados de pedido.',
+          list_categories: 'Lista las categorías de productos en Dropi.',
+          create_order: '🔒 Escritura real: bloqueada si Read-Only Lock está activo.',
+        };
+
+        // Parse tabular TOON `items[N]{col1,col2,...}:` into table if possible
+        const parseTable = (raw: string): { cols: string[]; rows: string[][] } | null => {
+          const lines = raw.split('\n');
+          const hdrIdx = lines.findIndex((l) => /^\s*[a-zA-Z0-9_]+\[\d+\]\{[^}]+\}:\s*$/.test(l));
+          if (hdrIdx === -1) return null;
+          const m = lines[hdrIdx].match(/\{([^}]+)\}/);
+          if (!m) return null;
+          const cols = m[1].split(',').map((c) => c.trim());
+          const rows: string[][] = [];
+          for (let i = hdrIdx + 1; i < lines.length; i++) {
+            const s = lines[i].trim();
+            if (!s) continue;
+            const vals = s.split(',').map((v) => v.trim().replace(/^"|"$/g, ''));
+            if (vals.length >= cols.length) rows.push(vals.slice(0, cols.length));
+          }
+          return rows.length ? { cols, rows } : null;
+        };
+
+        const parsedTbl = swaggerOut ? parseTable(swaggerOut) : null;
+
+        return (
+          <div style={cartoonCard}>
+            <h2 style={{ marginTop: 0, fontSize: 20, fontWeight: 900 }}>Pilar 5 · Dev Hub Swagger Live &amp; MCP Wrapper</h2>
+            <div style={{ padding: 12, borderRadius: 12, background: '#FFF8EE', border: `2px solid ${INK}`, marginBottom: 14, fontSize: 13 }}>
+              <strong>Endpoint MCP Wrapper (Claude / Cursor / ChatGPT):</strong>{' '}
+              <code>{`${window.location.origin}/mcp`}</code>
+              <div style={{ marginTop: 4, color: '#475569', fontSize: 12 }}>
+                Expone las 4 Super-Tools (<code>safe_create_order</code>, <code>analyze_real_pnl</code>, <code>pre_dispatch_audit</code>, <code>carrier_city_blacklist</code>) + proxy seguro a las 11 herramientas de Dropi.
+              </div>
             </div>
-          </div>
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 12 }}>
-            <select
-              value={swaggerTool}
-              onChange={(e) => {
-                const t = e.target.value;
-                setSwaggerTool(t);
-                setSwaggerArgs(TOOL_DEFAULTS[t] || '{}');
-              }}
-              style={{ padding: '10px 14px', borderRadius: 12, border: `2.5px solid ${INK}`, background: '#FFF8EE', fontWeight: 800 }}
-            >
+
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
               {Object.keys(TOOL_DEFAULTS).map((t) => (
-                <option key={t} value={t}>{t}</option>
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => {
+                    setSwaggerTool(t);
+                    setSwaggerArgs(TOOL_DEFAULTS[t] || '{}');
+                  }}
+                  style={cartoonBtn(swaggerTool === t ? '#FDE047' : '#FFF8EE', INK)}
+                >
+                  {t}
+                </button>
               ))}
-            </select>
-            <button
-              type="button"
-              onClick={async () => {
-                try {
-                  const res = await fetch('/api/swagger/call', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ name: swaggerTool, arguments: JSON.parse(swaggerArgs || '{}') }),
-                  });
-                  const data = await res.json();
-                  setSwaggerOut(res.ok ? (data.raw || JSON.stringify(data, null, 2)) : `Error ${res.status}: ${data.detail || JSON.stringify(data)}`);
-                } catch (err: any) {
-                  setSwaggerOut(String(err));
-                }
-              }}
-              style={cartoonBtn(DROPI_ORANGE, '#FFFFFF')}
-            >
-              Ejecutar en Vivo
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                void navigator.clipboard?.writeText(swaggerArgs);
-                setCopied(true);
-                window.setTimeout(() => setCopied(false), 1500);
-              }}
-              style={cartoonBtn('#FFFFFF', INK)}
-            >
-              {copied ? <Check size={14} /> : <Copy size={14} />}
-              {copied ? 'Copiado' : 'Copiar JSON'}
-            </button>
+            </div>
+
+            {TOOL_NOTES[swaggerTool] && (
+              <div style={{
+                padding: '8px 12px', borderRadius: 10, marginBottom: 12, fontSize: 12, fontWeight: 700,
+                background: swaggerTool === 'list_products' ? '#FEF3C7' : '#EFF6FF',
+                border: `2px solid ${INK}`,
+              }}>
+                {TOOL_NOTES[swaggerTool]}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const res = await fetch('/api/swagger/call', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ name: swaggerTool, arguments: JSON.parse(swaggerArgs || '{}') }),
+                    });
+                    const data = await res.json();
+                    setSwaggerOut(res.ok ? (data.raw || JSON.stringify(data, null, 2)) : `Error ${res.status}: ${data.detail || JSON.stringify(data)}`);
+                  } catch (err: any) {
+                    setSwaggerOut(String(err));
+                  }
+                }}
+                style={cartoonBtn(DROPI_ORANGE, '#FFFFFF')}
+              >
+                Ejecutar en Vivo
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(swaggerArgs);
+                  setCopied(true);
+                  window.setTimeout(() => setCopied(false), 1500);
+                }}
+                style={cartoonBtn('#FFFFFF', INK)}
+              >
+                {copied ? <Check size={14} /> : <Copy size={14} />}
+                {copied ? 'Copiado' : 'Copiar JSON'}
+              </button>
+              {parsedTbl && (
+                <button type="button" onClick={() => setSwaggerViewRaw((v) => !v)} style={cartoonBtn('#38BDF8', INK)}>
+                  {swaggerViewRaw ? 'Ver Tabla' : 'Ver Raw TOON'}
+                </button>
+              )}
+            </div>
+
+            <textarea
+              value={swaggerArgs}
+              onChange={(e) => setSwaggerArgs(e.target.value)}
+              rows={5}
+              style={{ width: '100%', marginTop: 12, background: '#0F172A', padding: 14, borderRadius: 14, border: `2.5px solid ${INK}`, color: '#F8FAFC', fontFamily: 'monospace', fontSize: 12 }}
+            />
+
+            {swaggerOut && parsedTbl && !swaggerViewRaw && (
+              <div style={{ marginTop: 12, overflowX: 'auto', maxHeight: 340, overflowY: 'auto', border: `2.5px solid ${INK}`, borderRadius: 14 }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                  <thead>
+                    <tr style={{ background: '#FFF8EE', borderBottom: `2px solid ${INK}`, textAlign: 'left' }}>
+                      {parsedTbl.cols.map((c) => <th key={c} style={{ padding: 8, fontWeight: 900 }}>{c}</th>)}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {parsedTbl.rows.map((r, i) => (
+                      <tr key={i} style={{ borderBottom: '1px solid #E2E8F0' }}>
+                        {r.map((val, j) => <td key={j} style={{ padding: 8 }}>{val}</td>)}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {swaggerOut && (!parsedTbl || swaggerViewRaw) && (
+              <pre style={{ marginTop: 12, background: '#0F172A', padding: 14, borderRadius: 14, border: `2.5px solid ${INK}`, overflowX: 'auto', fontSize: 12, color: '#86EFAC', maxHeight: 300 }}>
+                {swaggerOut}
+              </pre>
+            )}
           </div>
-          <textarea
-            value={swaggerArgs}
-            onChange={(e) => setSwaggerArgs(e.target.value)}
-            rows={6}
-            style={{ width: '100%', marginTop: 12, background: '#0F172A', padding: 14, borderRadius: 14, border: `2.5px solid ${INK}`, color: '#F8FAFC', fontFamily: 'monospace', fontSize: 12 }}
-          />
-          {swaggerOut && (
-            <pre style={{ marginTop: 12, background: '#0F172A', padding: 14, borderRadius: 14, border: `2.5px solid ${INK}`, overflowX: 'auto', fontSize: 12, color: '#86EFAC', maxHeight: 300 }}>
-              {swaggerOut}
-            </pre>
-          )}
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }
