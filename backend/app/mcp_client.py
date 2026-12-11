@@ -59,10 +59,24 @@ def parse_toon_items(text: str) -> list[dict[str, str]]:
             if items:
                 return items
 
-    # 2. Fallback: YAML-like `- key: val` list format
+    # 2. Fallback: YAML-like `- key: val` list format (with gallery urlS3 & categories)
     items = []
     cur: dict[str, str] | None = None
+    expect_gallery_url = False
     for line in lines:
+        s = line.strip()
+        if expect_gallery_url:
+            expect_gallery_url = False
+            if s.startswith("http") and cur is not None and not cur.get("image_url"):
+                cur["image_url"] = s
+                continue
+        if re.match(r'^gallery\[\d+\]\{urlS3\}:$', s):
+            expect_gallery_url = True
+            continue
+        m_cat = re.match(r'^categories\[\d+\]:\s*(.+)$', s)
+        if m_cat and cur is not None:
+            cur["category"] = m_cat.group(1).strip()
+            continue
         m_start = re.match(r'^\s*-\s+([a-zA-Z0-9_]+):\s*(.*)$', line)
         if m_start:
             if cur:

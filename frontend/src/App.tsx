@@ -984,29 +984,51 @@ export default function App() {
                 ))}
               </div>
             )}
-            <div style={{ overflowX: 'auto', maxHeight: 420, overflowY: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-                <thead>
-                  <tr style={{ borderBottom: `2.5px solid ${INK}`, textAlign: 'left' }}>
-                    <th style={{ padding: 10 }}>Producto</th>
-                    <th style={{ padding: 10 }}>Precio Venta</th>
-                    <th style={{ padding: 10 }}>Stock</th>
-                    <th style={{ padding: 10 }}>Días restantes</th>
-                    <th style={{ padding: 10 }}>Estado</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {stock.map((s) => (
-                    <tr key={s.id} style={{ borderBottom: '1.5px solid #E2E8F0' }}>
-                      <td style={{ padding: 10, fontWeight: 800 }}>{s.name}</td>
-                      <td style={{ padding: 10 }}>${Number(s.sale_price || 0).toLocaleString()}</td>
-                      <td style={{ padding: 10 }}>{s.stock}</td>
-                      <td style={{ padding: 10 }}>{s.days_left} días</td>
-                      <td style={{ padding: 10 }}><span style={pill(s.status === 'CRITICAL' ? 'RED' : s.status === 'LOW_STOCK' ? 'YELLOW' : 'GREEN')}>{s.status}</span></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: 14, maxHeight: 560, overflowY: 'auto', padding: 4 }}>
+              {stock.map((s) => {
+                const sp = Number(s.sale_price || 0);
+                const sug = Number(s.suggested_price || sp * 1.6);
+                const margin = Math.max(0, sug - sp);
+                return (
+                  <div key={s.id || s.name} style={{ border: `2.5px solid ${INK}`, borderRadius: 16, background: '#FFF8EE', boxShadow: `4px 4px 0px ${INK}`, overflow: 'hidden', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+                    <div>
+                      <div style={{ height: 150, background: '#FFFFFF', borderBottom: `2px solid ${INK}`, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', position: 'relative' }}>
+                        {s.image_url ? (
+                          <img src={s.image_url} alt={s.name} style={{ width: '100%', height: '100%', objectFit: 'contain', padding: 8 }} />
+                        ) : (
+                          <Package size={40} color="#94A3B8" />
+                        )}
+                        <span style={{ ...pill(s.status === 'CRITICAL' ? 'RED' : s.status === 'LOW_STOCK' ? 'YELLOW' : 'GREEN'), position: 'absolute', top: 8, right: 8 }}>
+                          {s.stock} uds
+                        </span>
+                      </div>
+                      <div style={{ padding: 12 }}>
+                        <div style={{ fontSize: 10, fontWeight: 900, color: DROPI_ORANGE, textTransform: 'uppercase' }}>{s.category || 'Dropi'}</div>
+                        <div style={{ fontSize: 14, fontWeight: 900, marginTop: 2, lineHeight: 1.3 }}>{s.name}</div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 8, fontSize: 12 }}>
+                          <span>Prov: <strong>${sp.toLocaleString()}</strong></span>
+                          <span>Sug: <strong>${sug.toLocaleString()}</strong></span>
+                        </div>
+                        <div style={{ fontSize: 12, fontWeight: 800, color: '#15803D', marginTop: 4 }}>
+                          Margen bruto: +${margin.toLocaleString()}
+                        </div>
+                      </div>
+                    </div>
+                    <div style={{ padding: '0 12px 12px' }}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setComboPrice(sug || sp);
+                          setComboCost(sp);
+                        }}
+                        style={{ ...cartoonBtn('#FDE047', INK), width: '100%', justifyContent: 'center', padding: '7px 10px', fontSize: 12 }}
+                      >
+                        Simular en Combo
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
 

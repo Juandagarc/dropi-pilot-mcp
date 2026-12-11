@@ -527,8 +527,10 @@ async def get_stock_combos(demo: bool = True) -> dict[str, Any]:
             prods = parse_toon_items(res["raw"])
             if prods and any(p.get("name") or p.get("title") for p in prods):
                 items = []
-                for p in prods[:15]:
+                for p in prods[:24]:
                     stk = int(float(p.get("stock", 0) or 0))
+                    sp = float(p.get("sale_price", 0) or 0)
+                    sug = float(p.get("suggested_price", 0) or sp * 1.6)
                     st = "CRITICAL" if stk <= 8 else ("LOW_STOCK" if stk <= 20 else "OK")
                     items.append({
                         "id": p.get("id", ""),
@@ -536,8 +538,11 @@ async def get_stock_combos(demo: bool = True) -> dict[str, Any]:
                         "stock": stk,
                         "daily_velocity": 2.0,
                         "days_left": round(stk / 2.0, 1),
-                        "sale_price": float(p.get("sale_price", 0) or 0),
-                        "cost": float(p.get("sale_price", 0) or 0) * 0.4,
+                        "sale_price": sp,
+                        "suggested_price": sug,
+                        "cost": sp,
+                        "image_url": p.get("image_url", ""),
+                        "category": p.get("category", "General"),
                         "status": st,
                     })
                 return {"mode": "live", "items": items}
