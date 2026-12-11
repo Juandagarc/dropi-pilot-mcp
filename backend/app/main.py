@@ -536,6 +536,11 @@ async def search_dropi_products(
     try:
         res = await client.call_tool("list_products", args)
         prods = parse_toon_items(res["raw"])
+        if not prods and args:
+            res = await client.call_tool("list_products", {})
+            all_p = parse_toon_items(res["raw"])
+            ql = q.strip().lower()
+            prods = [p for p in all_p if ql in str(p.get("name", "")).lower() or ql in str(p.get("id", "")).lower()] or all_p
         items = []
         for p in prods[:24]:
             stk = int(float(p.get("stock", 0) or 0))
