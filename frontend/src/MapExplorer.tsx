@@ -53,6 +53,14 @@ type CarrierQuote = {
   available: boolean;
   reason: string | null;
 };
+type FreightEstimate = {
+  city: City;
+  products: Array<{ product_id: number; product_type: string; price: number; quantity: number }>;
+  carriers: CarrierQuote[];
+  warning?: string;
+  as_of?: string;
+  cached?: boolean;
+};
 type Catalog = {
   mode: string;
   quote_enabled: boolean;
@@ -91,6 +99,7 @@ const normalize = (value: string) => value.normalize('NFD').replace(/[\u0300-\u0
 
 export default function MapExplorer({ demo }: { demo: boolean }) {
   const mapNode = useRef<HTMLDivElement | null>(null);
+  const productSearchRef = useRef<HTMLInputElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const citiesRef = useRef<City[]>([]);
   const municipalityCentersRef = useRef(new Map<string, [number, number]>());
@@ -115,7 +124,7 @@ export default function MapExplorer({ demo }: { demo: boolean }) {
   const [zipCode, setZipCode] = useState('');
   const [neighborhood, setNeighborhood] = useState('');
   const [direction, setDirection] = useState('');
-  const [estimate, setEstimate] = useState<{ carriers: CarrierQuote[]; warning?: string; as_of?: string; cached?: boolean } | null>(null);
+  const [estimate, setEstimate] = useState<FreightEstimate | null>(null);
   const [estimating, setEstimating] = useState(false);
   const [estimateError, setEstimateError] = useState('');
   const [mapReady, setMapReady] = useState(false);
@@ -139,6 +148,10 @@ export default function MapExplorer({ demo }: { demo: boolean }) {
   const selectedCoveredCarriers = useMemo(() => selectedCoverage.filter((row) => row.covered)
     .sort((a, b) => (a.price_min ?? Number.POSITIVE_INFINITY) - (b.price_min ?? Number.POSITIVE_INFINITY)), [selectedCoverage]);
   const cheapestCoveredCarrier = selectedCoveredCarriers.find((row) => row.price_min != null) || null;
+  const liveEstimateForSelectedCity = estimate && estimate.city.dropi_city_id === selectedCityId ? estimate : null;
+  const cheapestLiveCarrier = liveEstimateForSelectedCity?.carriers
+    .filter((row) => row.available && row.shipping_cost != null)
+    .sort((a, b) => (a.total_estimated ?? a.shipping_cost ?? Number.POSITIVE_INFINITY) - (b.total_estimated ?? b.shipping_cost ?? Number.POSITIVE_INFINITY))[0] || null;
   const destinationsWithoutConfirmedCoverage = useMemo(() => {
     const hasConfirmedCarrier = new Set((catalog?.coverage || []).filter((row) => row.covered).map((row) => row.city_id));
     return cities.filter((city) => !hasConfirmedCarrier.has(city.dropi_city_id));
@@ -281,18 +294,23 @@ export default function MapExplorer({ demo }: { demo: boolean }) {
         });
         map.on('click', 'municipality-fill', (event) => {
           const feature = map.queryRenderedFeatures(event.point, { layers: ['municipality-fill'] })[0];
-          const code = String(feature?.properties?.mpcodigo || '');
+          const properties = feature?.properties || {};
+          const code = String(properties.mpcodigo || '');
           if (!code) return;
           const entries = citiesRef.current.filter((city) => city.municipality_code === code);
+          const municipalityName = normalize(String(properties.mpnombre || ''));
+          const selectedDestination = entries.find((city) => normalize(city.name) === municipalityName) || entries[0] || null;
           setSelectedMunicipality(code);
-          setSelectedCityId(entries[0]?.dropi_city_id ?? null);
+          setSelectedCityId(selectedDestination?.dropi_city_id ?? null);
+          setEstimate(null);
           map.setFilter('selected-municipality-outline', ['==', ['get', 'mpcodigo'], code]);
-          const properties = feature.properties || {};
           const popupContent = document.createElement('div');
           const name = document.createElement('strong');
           name.textContent = String(properties.mpnombre || 'Municipio');
           const destinations = document.createElement('div');
-          destinations.textContent = `${entries.length} destino${entries.length === 1 ? '' : 's'} de Dropi`;
+          destinations.textContent = selectedDestination
+            ? `${entries.length} destino${entries.length === 1 ? '' : 's'} Dropi · cotizar como ${selectedDestination.name}`
+            : 'Sin destino Dropi vinculado';
           popupContent.append(name, destinations);
           new Popup({ closeButton: false, closeOnClick: true, offset: 8 })
             .setLngLat(event.lngLat)
@@ -407,13 +425,20 @@ export default function MapExplorer({ demo }: { demo: boolean }) {
     } finally { setProductLoading(false); }
   };
   const addProduct = (product: Product) => {
+    setEstimate(null);
+    setEstimateError('');
     setSelectedProducts((current) => current.some((row) => String(row.product.id) === String(product.id))
       ? current : [...current, { product, price: Number(product.sale_price) || 1, quantity: 1 }]);
   };
   const estimateFreight = async () => {
     if (demo) { setEstimateError('Activa Cuenta Real para cotizar tarifas de Dropi.'); return; }
     if (!selectedCity) { setEstimateError('Selecciona un destino disponible en el catálogo de Dropi.'); return; }
-    if (!selectedProducts.length) { setEstimateError('Agrega por lo menos un producto real de Dropi.'); return; }
+    if (!selectedProducts.length) {
+      setEstimateError('Para consultar cobertura y flete, busca y agrega al menos un producto Dropi. La tarifa depende del producto, su valor y cantidad.');
+      productSearchRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      productSearchRef.current?.focus({ preventScroll: true });
+      return;
+    }
     setEstimating(true);
     setEstimateError(''); setEstimate(null);
     try {
@@ -481,25 +506,28 @@ export default function MapExplorer({ demo }: { demo: boolean }) {
       </div>
 
       <section className="freight-map__comparison" aria-label="Comparativo de fletes por transportadora">
-        <div className="freight-map__comparison-head"><div><span className="freight-map__eyebrow">COMPARATIVO DESTACADO · {selectedCity?.department || 'COLOMBIA'}</span><h3>Transportadoras para {selectedCity?.name || 'el destino seleccionado'}</h3><p>{selectedCoverage.length ? `Precios de cobertura guardados ${catalog?.coverage_stale ? '(pueden estar desactualizados)' : ''} · corte ${dateTime(catalog?.coverage_as_of)}` : 'Esta localidad no tiene datos de cobertura guardados.'}</p></div>{cheapestCoveredCarrier && <div className="freight-map__best-price"><small>MENOR FLETE GUARDADO</small><strong>{money(cheapestCoveredCarrier.price_min)}</strong><span>{cheapestCoveredCarrier.carrier}</span></div>}</div>
-        {selectedCoveredCarriers.length ? <div className="freight-map__comparison-table" role="table" aria-label={`Transportadoras disponibles para ${selectedCity?.name || 'el destino'}`}>
+        <div className="freight-map__comparison-head"><div><span className="freight-map__eyebrow">COMPARATIVO DESTACADO · {selectedCity?.department || 'COLOMBIA'}</span><h3>Transportadoras para {selectedCity?.name || 'el destino seleccionado'}</h3><p>{liveEstimateForSelectedCity ? `Cotización live de Dropi · ${liveEstimateForSelectedCity.products.length} producto(s) · ${dateTime(liveEstimateForSelectedCity.as_of)}` : selectedCoverage.length ? `Precios de cobertura guardados ${catalog?.coverage_stale ? '(pueden estar desactualizados)' : ''} · corte ${dateTime(catalog?.coverage_as_of)}` : 'Esta localidad no tiene tarifas guardadas. Consulta una tarifa live con un producto y sus datos de envío.'}</p></div>{liveEstimateForSelectedCity && cheapestLiveCarrier ? <div className="freight-map__best-price"><small>MENOR FLETE COTIZADO</small><strong>{money(cheapestLiveCarrier.total_estimated ?? cheapestLiveCarrier.shipping_cost)}</strong><span>{cheapestLiveCarrier.carrier}</span></div> : cheapestCoveredCarrier && <div className="freight-map__best-price"><small>MENOR FLETE GUARDADO</small><strong>{money(cheapestCoveredCarrier.price_min)}</strong><span>{cheapestCoveredCarrier.carrier}</span></div>}</div>
+        {liveEstimateForSelectedCity ? <div className="freight-map__comparison-table" role="table" aria-label={`Cotización en vivo para ${selectedCity?.name || 'el destino'}`}>
+          <div className="freight-map__comparison-row is-header" role="row"><span role="columnheader">Transportadora</span><span role="columnheader">Resultado para este envío</span><span role="columnheader">Flete cotizado</span></div>
+          {liveEstimateForSelectedCity.carriers.map((row, index) => <div className={`freight-map__comparison-row${index === 0 && row.available ? ' is-cheapest' : ''}`} role="row" key={`${row.carrier}-${row.service}-${index}`}><strong role="cell">{row.carrier || 'Transportadora'}</strong><span role="cell" className={row.available ? 'freight-map__covered-badge' : 'freight-map__unavailable-badge'}>{row.available ? 'Disponible para este envío' : row.reason || 'No disponible para este envío'}</span><b role="cell">{row.available ? money(row.total_estimated ?? row.shipping_cost) : '—'}</b></div>)}
+        </div> : selectedCoveredCarriers.length ? <div className="freight-map__comparison-table" role="table" aria-label={`Transportadoras disponibles para ${selectedCity?.name || 'el destino'}`}>
           <div className="freight-map__comparison-row is-header" role="row"><span role="columnheader">Transportadora</span><span role="columnheader">Cobertura</span><span role="columnheader">Flete guardado</span></div>
           {selectedCoveredCarriers.map((row, index) => <div className={`freight-map__comparison-row${index === 0 && row.price_min != null ? ' is-cheapest' : ''}`} role="row" key={`${row.city_id}-${row.carrier}-${index}`}><strong role="cell">{row.carrier}</strong><span role="cell" className="freight-map__covered-badge">Cubre esta zona</span><b role="cell">{row.price_min != null && row.price_max != null && row.price_max !== row.price_min ? `${money(row.price_min)}–${money(row.price_max)}` : row.price_min != null ? money(row.price_min) : 'Sin tarifa guardada'}</b></div>)}
-        </div> : <div className="freight-map__comparison-empty">{selectedCoverage.length ? 'El snapshot indica que no hay una transportadora con cobertura confirmada para esta localidad.' : 'No hay datos registrados para confirmar qué transportadoras cubren esta localidad. Revisa la cotización actual en el cotizador de abajo.'}</div>}
+        </div> : <div className="freight-map__comparison-empty">{selectedCoverage.length ? 'El snapshot indica que no hay una transportadora con cobertura confirmada para esta localidad.' : catalog?.quote_enabled && !demo ? 'Esta localidad no tiene tarifas guardadas. Busca y agrega un producto abajo para consultar su cobertura y flete en vivo.' : 'No hay datos registrados para confirmar qué transportadoras cubren esta localidad.'}</div>}
         <p className="freight-map__comparison-note">Estas son tarifas del snapshot de cobertura de Dropi. El flete definitivo depende del producto, valor, cantidad y dirección: usa <strong>Consultar tarifas en Dropi</strong> para una cotización actual.</p>
       </section>
 
       <div className="freight-map__estimate">
-        <div className="freight-map__estimate-head"><div><span className="freight-map__eyebrow">COTIZADOR MULTIPRODUCTO</span><h3>Estima el envío para {selectedCity?.name || 'un destino Dropi'}</h3></div><button type="button" onClick={estimateFreight} disabled={estimating || demo || !selectedCity || !selectedProducts.length}>{estimating ? 'Consultando Dropi…' : 'Consultar tarifas en Dropi'}</button></div>
+        <div className="freight-map__estimate-head"><div><span className="freight-map__eyebrow">COTIZADOR MULTIPRODUCTO</span><h3>Estima el envío para {selectedCity?.name || 'un destino Dropi'}</h3></div><button type="button" onClick={estimateFreight} disabled={estimating || demo || !selectedCity || catalog?.quote_enabled !== true} title={!selectedProducts.length ? 'Agrega un producto para consultar el flete de este destino.' : 'Consultar las tarifas live de Dropi'}>{estimating ? 'Consultando Dropi…' : 'Consultar tarifas en Dropi'}</button></div>
         {demo && <div className="freight-map__notice">La demostración usa límites y catálogo guardado. Activa Cuenta Real para consultar tarifas y productos actuales.</div>}
         <div className="freight-estimate-grid">
           <div className="freight-estimate-form">
-            <div className="product-search-row"><input value={productQuery} onChange={(event) => setProductQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void searchProducts(); }} placeholder="Buscar producto Dropi por nombre o SKU" /><button type="button" onClick={searchProducts} disabled={productLoading || demo}>{productLoading ? 'Buscando…' : 'Buscar'}</button></div>
+            <div className="product-search-row"><input ref={productSearchRef} value={productQuery} onChange={(event) => setProductQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void searchProducts(); }} placeholder="Buscar producto Dropi por nombre o SKU" /><button type="button" onClick={searchProducts} disabled={productLoading || demo}>{productLoading ? 'Buscando…' : 'Buscar'}</button></div>
             {productWarning && <p className="map-inline-warning">{productWarning}</p>}
             {products.length > 0 && <div className="product-results">{products.slice(0, 6).map((product) => <button type="button" key={product.id} onClick={() => addProduct(product)}><span><strong>{product.name}</strong><small>{product.sku || `ID ${product.id}`} · Stock {product.stock}</small></span><b>{money(product.sale_price)}</b><i>+</i></button>)}</div>}
-            {selectedProducts.length > 0 && <div className="selected-products">{selectedProducts.map((row) => <div className="selected-product" key={row.product.id}><div><strong>{row.product.name}</strong><button type="button" onClick={() => setSelectedProducts((current) => current.filter((entry) => entry.product.id !== row.product.id))}>Quitar</button></div><label>Valor unitario<input type="number" min="1" value={row.price} onChange={(event) => setSelectedProducts((current) => current.map((entry) => entry.product.id === row.product.id ? { ...entry, price: Number(event.target.value) } : entry))} /></label><label>Cantidad<input type="number" min="1" max="100" value={row.quantity} onChange={(event) => setSelectedProducts((current) => current.map((entry) => entry.product.id === row.product.id ? { ...entry, quantity: Math.max(1, Number(event.target.value)) } : entry))} /></label></div>)}</div>}
-            <label className="map-cod-toggle"><input type="checkbox" checked={cashOnDelivery} onChange={(event) => setCashOnDelivery(event.target.checked)} /> Cobro contraentrega</label>
-            <div className="map-address-fields"><label> Código postal <input value={zipCode} onChange={(event) => setZipCode(event.target.value)} placeholder={selectedCity?.zip_code || 'Opcional'} /></label><label>Barrio<input value={neighborhood} onChange={(event) => setNeighborhood(event.target.value)} placeholder="Opcional" /></label><label>Dirección<input value={direction} onChange={(event) => setDirection(event.target.value)} placeholder="Opcional" /></label></div>
+            {selectedProducts.length > 0 && <div className="selected-products">{selectedProducts.map((row) => <div className="selected-product" key={row.product.id}><div><strong>{row.product.name}</strong><button type="button" onClick={() => { setEstimate(null); setSelectedProducts((current) => current.filter((entry) => entry.product.id !== row.product.id)); }}>Quitar</button></div><label>Valor unitario<input type="number" min="1" value={row.price} onChange={(event) => { setEstimate(null); setSelectedProducts((current) => current.map((entry) => entry.product.id === row.product.id ? { ...entry, price: Number(event.target.value) } : entry)); }} /></label><label>Cantidad<input type="number" min="1" max="100" value={row.quantity} onChange={(event) => { setEstimate(null); setSelectedProducts((current) => current.map((entry) => entry.product.id === row.product.id ? { ...entry, quantity: Math.max(1, Number(event.target.value)) } : entry)); }} /></label></div>)}</div>}
+            <label className="map-cod-toggle"><input type="checkbox" checked={cashOnDelivery} onChange={(event) => { setEstimate(null); setCashOnDelivery(event.target.checked); }} /> Cobro contraentrega</label>
+            <div className="map-address-fields"><label> Código postal <input value={zipCode} onChange={(event) => { setEstimate(null); setZipCode(event.target.value); }} placeholder={selectedCity?.zip_code || 'Opcional'} /></label><label>Barrio<input value={neighborhood} onChange={(event) => { setEstimate(null); setNeighborhood(event.target.value); }} placeholder="Opcional" /></label><label>Dirección<input value={direction} onChange={(event) => { setEstimate(null); setDirection(event.target.value); }} placeholder="Opcional" /></label></div>
           </div>
           <div className="freight-quote-results">
             {estimating && <div className="quote-placeholder">Consultando cotización en vivo a Dropi…</div>}
