@@ -1229,31 +1229,63 @@ async def get_map_history(demo: bool = True, days: int = 30) -> dict[str, Any]:
     until_d = date.today()
     from_d = until_d - timedelta(days=days - 1)
     orders: list[dict[str, str]] = []
-    start = 0
+    max_orders = 10000
+    capped = False
+    failed = False
+    start_date = from_d
     try:
-        while start < 500:
-            res = await client.call_tool("list_orders", {
-                "from": from_d.isoformat(), "until": until_d.isoformat(), "start": start, "result_number": 100,
-            })
-            if res.get("result", {}).get("isError"):
-                message = res.get("raw", "")
-                if _is_revoked_message(message):
-                    _mark_dropi_session_revoked()
-                return {"mode": "error", "days": days, "orders_scanned": len(orders), "capped": False, "routes": [], "warning": "Dropi no permitió cargar el histórico de pedidos."}
-            batch = parse_toon_items(res.get("raw", ""))
-            orders.extend(batch[:max(0, 500 - len(orders))])
-            if len(batch) < 100:
+        # Dropi rejects large date windows. Read at most 30 calendar days per
+        # request, then paginate each window until the API returns a short page.
+        while start_date <= until_d and len(orders) < max_orders:
+            end_date = min(start_date + timedelta(days=29), until_d)
+            start = 0
+            while len(orders) < max_orders:
+                res = await client.call_tool("list_orders", {
+                    "from": start_date.isoformat(), "until": end_date.isoformat(),
+                    "start": start, "result_number": 100,
+                })
+                if res.get("result", {}).get("isError"):
+                    message = res.get("raw", "")
+                    if _is_revoked_message(message):
+                        _mark_dropi_session_revoked()
+                    failed = True
+                    break
+                batch = parse_toon_items(res.get("raw", ""))
+                if not batch:
+                    break
+                remaining = max_orders - len(orders)
+                orders.extend(batch[:remaining])
+                if len(batch) < 100:
+                    break
+                start += len(batch)
+            if failed:
                 break
-            start += len(batch)
+            if len(orders) >= max_orders:
+                capped = True
+                break
+            start_date = end_date + timedelta(days=1)
     except Exception as exc:
         if _is_revoked_message(str(exc)):
             _mark_dropi_session_revoked()
-        return {"mode": "error", "days": days, "orders_scanned": len(orders), "capped": False, "routes": [], "warning": "No se pudo cargar el histórico de pedidos desde Dropi."}
+        failed = True
+
+    if failed:
+        warning = (
+            f"Dropi no permitió completar el histórico de {days} días. Se cargó una parte ({len(orders)} pedidos); "
+            "los resultados están marcados como parciales."
+            if orders else "Dropi no permitió cargar el histórico de pedidos."
+        )
+        return {
+            "mode": "partial" if orders else "error", "days": days, "orders_scanned": len(orders),
+            "capped": False, "as_of": datetime.now(timezone.utc).isoformat(),
+            "routes": _aggregate_map_orders(orders), "warning": warning,
+        }
+
     data = {
         "mode": "live", "days": days, "orders_scanned": len(orders),
-        "capped": len(orders) >= 500, "as_of": datetime.now(timezone.utc).isoformat(),
+        "capped": capped, "as_of": datetime.now(timezone.utc).isoformat(),
         "routes": _aggregate_map_orders(orders),
-        "warning": "Se alcanzó el límite de 500 pedidos; el histórico puede estar incompleto." if len(orders) >= 500 else None,
+        "warning": f"Se alcanzó el límite de seguridad de {max_orders:,} pedidos; el histórico puede estar incompleto." if capped else None,
     }
     _STATE["map_history_cache"][days] = {"expires_at": now + 15 * 60, "data": data}
     return data
