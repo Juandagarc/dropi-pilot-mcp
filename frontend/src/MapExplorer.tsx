@@ -94,6 +94,7 @@ export default function MapExplorer({ demo }: { demo: boolean }) {
   const mapRef = useRef<MapLibreMap | null>(null);
   const citiesRef = useRef<City[]>([]);
   const municipalityCentersRef = useRef(new Map<string, [number, number]>());
+  const municipalityGeoRef = useRef<GeoJSON.FeatureCollection | null>(null);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [history, setHistory] = useState<{ mode: string; days: number; orders_scanned: number; routes: Route[]; warning?: string | null } | null>(null);
   const [catalogError, setCatalogError] = useState('');
@@ -172,6 +173,10 @@ export default function MapExplorer({ demo }: { demo: boolean }) {
     });
     mapRef.current = map;
     map.addControl(new NavigationControl({ showCompass: true, visualizePitch: true }), 'top-right');
+    map.on('error', (event) => {
+      const message = event.error?.message || '';
+      if (message) setMapError(`El mapa no pudo cargar todos sus recursos: ${message.slice(0, 150)}`);
+    });
     map.on('load', async () => {
       try {
         const [municipalityResponse, departmentResponse] = await Promise.all([
@@ -179,6 +184,7 @@ export default function MapExplorer({ demo }: { demo: boolean }) {
         ]);
         if (!municipalityResponse.ok || !departmentResponse.ok) throw new Error('No se pudieron cargar los límites municipales.');
         const [municipalities, departmentGeo] = await Promise.all([municipalityResponse.json(), departmentResponse.json()]);
+        municipalityGeoRef.current = municipalities as GeoJSON.FeatureCollection;
         const centers = new Map<string, [number, number]>();
         for (const feature of municipalities.features as GeoJSON.Feature[]) {
           const code = String(feature.properties?.mpcodigo || '');
@@ -240,12 +246,8 @@ export default function MapExplorer({ demo }: { demo: boolean }) {
         });
         map.on('mouseenter', 'municipality-fill', () => { map.getCanvas().style.cursor = 'pointer'; });
         map.on('mouseleave', 'municipality-fill', () => { map.getCanvas().style.cursor = ''; });
-        map.on('error', (event) => {
-          if (event.error?.message?.includes('Failed to fetch') || event.error?.message?.includes('NetworkError')) {
-            setMapError('No se pudo cargar el mapa base. Verifica conexión a internet.');
-          }
-        });
         setMapReady(true);
+        requestAnimationFrame(() => map.resize());
       } catch (error) {
         setMapError(error instanceof Error ? error.message : 'No se pudo inicializar el mapa.');
       }
@@ -253,45 +255,45 @@ export default function MapExplorer({ demo }: { demo: boolean }) {
     return () => { map.remove(); mapRef.current = null; };
   }, []);
 
-  const metricFeatures = useMemo(() => {
+  useEffect(() => {
     if (!catalog || !mapReady) return;
     const map = mapRef.current;
     const source = map?.getSource('municipalities') as GeoJSONSource | undefined;
-    if (!source) return;
-    void fetch('/api/map/geometry/municipalities').then((response) => response.json()).then((collection: GeoJSON.FeatureCollection) => {
-      const citiesByCode = new Map<string, City[]>();
-      for (const city of cities) {
-        if (!city.municipality_code) continue;
-        citiesByCode.set(city.municipality_code, [...(citiesByCode.get(city.municipality_code) || []), city]);
-      }
-      const coverageByCity = new Map((catalog.coverage || []).map((row) => [row.city_id, row]));
-      const routesByName = new Map((history?.routes || []).map((route) => [normalize(route.city), route]));
-      const features = collection.features.map((feature) => {
-        const props = feature.properties || {};
-        const destinations = citiesByCode.get(String(props.mpcodigo)) || [];
-        const coverageRows = destinations.flatMap((city) => coverageByCity.has(city.dropi_city_id) ? [coverageByCity.get(city.dropi_city_id)!] : []);
-        const municipalityRoutes = destinations.map((city) => routesByName.get(normalize(city.name))).filter((row): row is Route => Boolean(row));
-        const delivered = municipalityRoutes.reduce((sum, row) => sum + row.delivered, 0);
-        const returned = municipalityRoutes.reduce((sum, row) => sum + row.returned, 0);
-        const actualFreights = municipalityRoutes.filter((row) => row.avg_freight != null);
-        return {
-          ...feature,
-          properties: {
-            ...props,
-            dropi_destinations: destinations.length,
-            covered_carriers: coverageRows.filter((row) => row.covered).length,
-            covered_count: coverageRows.filter((row) => row.covered && row.price_min != null).length,
-            coverage_min: Math.min(...coverageRows.map((row) => row.price_min).filter((value): value is number => value != null), Infinity),
-            orders: municipalityRoutes.reduce((sum, row) => sum + row.orders, 0),
-            delivered,
-            returned,
-            delivery_rate: delivered + returned ? delivered / (delivered + returned) * 100 : -1,
-            avg_freight: actualFreights.length ? actualFreights.reduce((sum, row) => sum + Number(row.avg_freight), 0) / actualFreights.length : -1,
-          },
-        };
-      });
-      source.setData({ ...collection, features });
-    }).catch(() => setMapError('No se pudo pintar la información municipal.'));
+    const collection = municipalityGeoRef.current;
+    if (!source || !collection) return;
+    const citiesByCode = new Map<string, City[]>();
+    for (const city of cities) {
+      if (!city.municipality_code) continue;
+      citiesByCode.set(city.municipality_code, [...(citiesByCode.get(city.municipality_code) || []), city]);
+    }
+    const coverageByCity = new Map((catalog.coverage || []).map((row) => [row.city_id, row]));
+    const routesByName = new Map((history?.routes || []).map((route) => [normalize(route.city), route]));
+    const features = collection.features.map((feature) => {
+      const props = feature.properties || {};
+      const destinations = citiesByCode.get(String(props.mpcodigo)) || [];
+      const coverageRows = destinations.flatMap((city) => coverageByCity.has(city.dropi_city_id) ? [coverageByCity.get(city.dropi_city_id)!] : []);
+      const municipalityRoutes = destinations.map((city) => routesByName.get(normalize(city.name))).filter((row): row is Route => Boolean(row));
+      const delivered = municipalityRoutes.reduce((sum, row) => sum + row.delivered, 0);
+      const returned = municipalityRoutes.reduce((sum, row) => sum + row.returned, 0);
+      const actualFreights = municipalityRoutes.filter((row) => row.avg_freight != null);
+      const coveragePrices = coverageRows.map((row) => row.price_min).filter((value): value is number => value != null);
+      return {
+        ...feature,
+        properties: {
+          ...props,
+          dropi_destinations: destinations.length,
+          covered_carriers: coverageRows.filter((row) => row.covered).length,
+          covered_count: coverageRows.filter((row) => row.covered && row.price_min != null).length,
+          coverage_min: coveragePrices.length ? Math.min(...coveragePrices) : null,
+          orders: municipalityRoutes.reduce((sum, row) => sum + row.orders, 0),
+          delivered,
+          returned,
+          delivery_rate: delivered + returned ? delivered / (delivered + returned) * 100 : -1,
+          avg_freight: actualFreights.length ? actualFreights.reduce((sum, row) => sum + Number(row.avg_freight), 0) / actualFreights.length : -1,
+        },
+      };
+    });
+    source.setData({ ...collection, features });
   }, [catalog, history, cities, mapReady]);
 
   useEffect(() => {
