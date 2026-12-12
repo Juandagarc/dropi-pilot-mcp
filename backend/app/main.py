@@ -50,6 +50,16 @@ app.add_middleware(
 )
 app.add_middleware(GZipMiddleware, minimum_size=1024)
 
+
+@app.middleware("http")
+async def prevent_stale_spa_shell(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path in ("/", "/index.html"):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+    return response
+
 # In-memory session state for single-tenant / hackathon demo use
 _STATE: dict[str, Any] = {
     "read_only_lock": True,
@@ -330,8 +340,31 @@ def _map_snapshot_fallback(warning: str) -> dict[str, Any]:
     }
 
 
+def _mark_dropi_session_revoked() -> str:
+    warning = "La sesión Dropi fue revocada. Vuelve a conectar Dropi para consultar tarifas y datos en vivo."
+    _STATE["dropi_catalog_last_error"] = warning
+    _STATE["map_catalog_cache"] = None
+    _STATE["map_history_cache"] = {}
+    _STATE["freight_estimate_cache"] = {}
+    return warning
+
+
+def _dropi_revocation_warning() -> str | None:
+    client: DropiMcpClient = _STATE["client"]
+    last_error = str(getattr(client, "last_error", "") or "")
+    if last_error and _is_revoked_message(last_error):
+        return _mark_dropi_session_revoked()
+    warning = str(_STATE.get("dropi_catalog_last_error") or "")
+    if warning and ("revoc" in warning.casefold() or _is_revoked_message(warning)):
+        return warning
+    return None
+
+
 async def _get_dropi_map_catalog() -> dict[str, Any]:
     client: DropiMcpClient = _STATE["client"]
+    revoked_warning = _dropi_revocation_warning()
+    if revoked_warning:
+        return _map_snapshot_fallback(revoked_warning)
     cache = _STATE.get("map_catalog_cache")
     now = time.monotonic()
     if cache and cache["expires_at"] > now:
@@ -399,7 +432,7 @@ async def _get_dropi_map_catalog() -> dict[str, Any]:
         except Exception as exc:
             message = str(exc)
             if _is_revoked_message(message) or ("token" in message.casefold() and "venc" in message.casefold()):
-                _STATE["dropi_catalog_last_error"] = "La sesión Dropi fue revocada. Vuelve a conectar Dropi para cotizar en vivo."
+                _mark_dropi_session_revoked()
             return _map_snapshot_fallback(
                 _STATE["dropi_catalog_last_error"] or "No se pudo actualizar el catálogo de Dropi; se muestra la última copia y no se cotiza con datos guardados."
             )
@@ -452,7 +485,7 @@ def _get_dropi_coverage_snapshot() -> dict[str, Any]:
 
 def _is_revoked_message(message: str) -> bool:
     lowered = message.casefold()
-    return any(marker in lowered for marker in ("revoked", "token has been revoked", "invalid token", "expired token", "token expired", "unauthorized", "401", "sesion mcp no valida"))
+    return any(marker in lowered for marker in ("revoked", "token has been revoked", "invalid token", "expired token", "token expired", "unauthorized", "401", "sesion mcp no valida", "sesión mcp no válida"))
 
 
 def _autoload_qilian_token() -> None:
@@ -535,8 +568,8 @@ class WebhookIn(BaseModel):
 
 @app.get("/api/health")
 async def health() -> dict[str, Any]:
-    connection_error = _STATE.get("dropi_catalog_last_error")
-    revoked = bool(connection_error and "revoc" in connection_error.casefold())
+    connection_error = _dropi_revocation_warning() or _STATE.get("dropi_catalog_last_error")
+    revoked = bool(connection_error and ("revoc" in str(connection_error).casefold() or _is_revoked_message(str(connection_error))))
     return {
         "ok": True,
         "service": "dropi-pilot-mcp",
@@ -607,6 +640,7 @@ async def exchange_code(body: OAuthExchangeIn) -> dict[str, Any]:
     _STATE["dropi_catalog_last_error"] = None
     _STATE["map_catalog_cache"] = None
     _STATE["map_history_cache"] = {}
+    _STATE["freight_estimate_cache"] = {}
     return {"connected": True, "serverInfo": info.get("serverInfo", {})}
 
 
@@ -622,6 +656,7 @@ async def set_token(body: TokenIn) -> dict[str, Any]:
     _STATE["dropi_catalog_last_error"] = None
     _STATE["map_catalog_cache"] = None
     _STATE["map_history_cache"] = {}
+    _STATE["freight_estimate_cache"] = {}
     return {"connected": True, "serverInfo": info.get("serverInfo", {})}
 
 
@@ -909,6 +944,9 @@ async def get_opportunities(demo: bool = True) -> dict[str, Any]:
                 {"segment": "CALI · ENVIA", "delivered": 9, "returned": 7, "delivery_rate": 56.3, "avg_ticket": 99900, "verdict": "EVITAR 🛑"},
             ],
         }
+    revoked_warning = _dropi_revocation_warning()
+    if revoked_warning:
+        return {"mode": "disconnected", "opportunities": [], "warning": revoked_warning, "connection_revoked": True}
     if not client.access_token:
         return {"mode": "disconnected", "opportunities": [], "warning": "Conecta Dropi para consultar rutas reales."}
 
@@ -929,6 +967,9 @@ async def get_opportunities(demo: bool = True) -> dict[str, Any]:
                 break
             start += len(batch)
     except Exception as exc:
+        if _is_revoked_message(str(exc)):
+            warning = _mark_dropi_session_revoked()
+            return {"mode": "disconnected", "opportunities": [], "warning": warning, "connection_revoked": True}
         return {"mode": "error", "error": str(exc), "opportunities": []}
 
     seg_map: dict[str, dict[str, Any]] = {}
@@ -1174,6 +1215,9 @@ async def get_map_history(demo: bool = True, days: int = 30) -> dict[str, Any]:
     client: DropiMcpClient = _STATE["client"]
     if demo:
         return {"mode": "snapshot", "days": days, "orders_scanned": 0, "capped": False, "routes": [], "warning": "Activa Cuenta Real para cargar el histórico de pedidos."}
+    revoked_warning = _dropi_revocation_warning()
+    if revoked_warning:
+        return {"mode": "unavailable", "days": days, "orders_scanned": 0, "capped": False, "routes": [], "warning": revoked_warning}
     if not client.access_token:
         return {"mode": "unavailable", "days": days, "orders_scanned": 0, "capped": False, "routes": [], "warning": "Conecta Dropi para consultar entregas y devoluciones."}
 
@@ -1193,7 +1237,7 @@ async def get_map_history(demo: bool = True, days: int = 30) -> dict[str, Any]:
             if res.get("result", {}).get("isError"):
                 message = res.get("raw", "")
                 if _is_revoked_message(message):
-                    _STATE["dropi_catalog_last_error"] = "La sesión Dropi fue revocada. Vuelve a conectar Dropi para consultar datos en vivo."
+                    _mark_dropi_session_revoked()
                 return {"mode": "error", "days": days, "orders_scanned": len(orders), "capped": False, "routes": [], "warning": "Dropi no permitió cargar el histórico de pedidos."}
             batch = parse_toon_items(res.get("raw", ""))
             orders.extend(batch[:max(0, 500 - len(orders))])
@@ -1202,7 +1246,7 @@ async def get_map_history(demo: bool = True, days: int = 30) -> dict[str, Any]:
             start += len(batch)
     except Exception as exc:
         if _is_revoked_message(str(exc)):
-            _STATE["dropi_catalog_last_error"] = "La sesión Dropi fue revocada. Vuelve a conectar Dropi para consultar datos en vivo."
+            _mark_dropi_session_revoked()
         return {"mode": "error", "days": days, "orders_scanned": len(orders), "capped": False, "routes": [], "warning": "No se pudo cargar el histórico de pedidos desde Dropi."}
     data = {
         "mode": "live", "days": days, "orders_scanned": len(orders),
@@ -1217,6 +1261,9 @@ async def get_map_history(demo: bool = True, days: int = 30) -> dict[str, Any]:
 @app.post("/api/freight/estimate")
 async def estimate_map_freight(body: FreightEstimateIn) -> dict[str, Any]:
     client: DropiMcpClient = _STATE["client"]
+    revoked_warning = _dropi_revocation_warning()
+    if revoked_warning:
+        raise HTTPException(401, revoked_warning)
     if not client.access_token:
         raise HTTPException(401, "Conecta Dropi antes de cotizar.")
     catalog = await _get_dropi_map_catalog()
@@ -1254,14 +1301,12 @@ async def estimate_map_freight(body: FreightEstimateIn) -> dict[str, Any]:
         quote = await client.call_tool("quote_shipping", args)
     except Exception as exc:
         if _is_revoked_message(str(exc)):
-            _STATE["dropi_catalog_last_error"] = "La sesión Dropi fue revocada. Vuelve a conectar Dropi para cotizar en vivo."
+            _mark_dropi_session_revoked()
         raise HTTPException(502, _STATE["dropi_catalog_last_error"] or "Dropi no pudo calcular la tarifa.") from exc
     if quote.get("result", {}).get("isError"):
         message = quote.get("raw", "")
         if _is_revoked_message(message):
-            _STATE["dropi_catalog_last_error"] = "La sesión Dropi fue revocada. Vuelve a conectar Dropi para cotizar en vivo."
-            _STATE["map_catalog_cache"] = None
-            raise HTTPException(503, _STATE["dropi_catalog_last_error"])
+            raise HTTPException(503, _mark_dropi_session_revoked())
         return {
             "mode": "error", "city": city, "carriers": [],
             "warning": message or "Dropi rechazó la cotización para los datos seleccionados.", "cached": False,
@@ -1313,6 +1358,9 @@ async def search_dropi_products(
     only_stock: bool = False,
 ) -> dict[str, Any]:
     client: DropiMcpClient = _STATE["client"]
+    revoked_warning = _dropi_revocation_warning()
+    if revoked_warning:
+        return {"mode": "disconnected", "items": [], "warning": revoked_warning, "connection_revoked": True}
     if not client.access_token:
         cached = _dropi_catalog_cache(q, by_id=by_id, category=category, min_price=min_price, max_price=max_price, only_stock=only_stock)
         return cached or {"mode": "disconnected", "items": [], "warning": "Conecta Dropi para buscar productos."}
@@ -1330,6 +1378,9 @@ async def search_dropi_products(
             args["max_price"] = max_price
         res = await client.call_tool("list_products", args)
         if res.get("result", {}).get("isError"):
+            if _is_revoked_message(res.get("raw", "")):
+                warning = _mark_dropi_session_revoked()
+                return {"mode": "disconnected", "items": [], "warning": warning, "connection_revoked": True}
             cached = _dropi_catalog_cache(q, by_id=by_id, category=category, min_price=min_price, max_price=max_price, only_stock=only_stock)
             return cached or {"mode": "unavailable", "items": [], "warning": "Dropi rechazó la búsqueda del catálogo y no hay una copia local disponible."}
         prods = parse_toon_products(res["raw"])
@@ -1361,6 +1412,9 @@ async def search_dropi_products(
             })
         return {"mode": "live", "items": items, "as_of": datetime.now(timezone.utc).isoformat()}
     except Exception as exc:
+        if _is_revoked_message(str(exc)):
+            warning = _mark_dropi_session_revoked()
+            return {"mode": "disconnected", "items": [], "warning": warning, "connection_revoked": True}
         cached = _dropi_catalog_cache(q, by_id=by_id, category=category, min_price=min_price, max_price=max_price, only_stock=only_stock)
         if cached:
             return cached
@@ -1372,11 +1426,14 @@ async def get_stock_combos(demo: bool = True) -> dict[str, Any]:
     client: DropiMcpClient = _STATE["client"]
     if demo:
         return {"mode": "demo", "items": DEMO_STOCK_COMBOS}
+    revoked_warning = _dropi_revocation_warning()
+    if revoked_warning:
+        return {"mode": "disconnected", "items": [], "categories": [], "warning": revoked_warning, "connection_revoked": True}
     if client.access_token:
         try:
             res = await client.call_tool("list_products", {"page_size": 24, "get_stock": True, "active": True})
             if res.get("result", {}).get("isError"):
-                raise RuntimeError("Dropi rechazó la consulta del catálogo.")
+                raise RuntimeError(res.get("raw", "") or "Dropi rechazó la consulta del catálogo.")
             prods = parse_toon_products(res["raw"])
             if prods and any(p.get("name") or p.get("title") for p in prods):
                 items = []
@@ -1399,8 +1456,10 @@ async def get_stock_combos(demo: bool = True) -> dict[str, Any]:
                         "status": st,
                     })
                 return {"mode": "live", "items": items}
-        except Exception:
-            pass
+        except Exception as exc:
+            if _is_revoked_message(str(exc)):
+                warning = _mark_dropi_session_revoked()
+                return {"mode": "disconnected", "items": [], "categories": [], "warning": warning, "connection_revoked": True}
 
     cached = _dropi_catalog_cache()
     if cached:

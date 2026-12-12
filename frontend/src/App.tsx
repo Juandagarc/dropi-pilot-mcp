@@ -148,12 +148,22 @@ export default function App() {
     loadPnl(isDemo);
     fetch(`/api/opportunities?${q}`).then((r) => r.json()).then((d) => {
       setOpportunities(d.opportunities || []);
-      setFreightWarning(d.freight_warning || '');
+      setFreightWarning(d.warning || d.freight_warning || '');
+      if (d.connection_revoked) {
+        setConnected(false);
+        setShowLanding(true);
+        setDemoMode(false);
+      }
     }).catch(() => {});
     fetch(`/api/pilar4/stock-combos?${q}`).then((r) => r.json()).then((d) => {
       setStock(d.items || []);
       setCategories(d.categories || []);
       setCatalogMeta(d);
+      if (d.connection_revoked) {
+        setConnected(false);
+        setShowLanding(true);
+        setDemoMode(false);
+      }
     }).catch(() => {});
   };
 
