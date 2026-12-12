@@ -69,7 +69,7 @@ type Catalog = {
   coverage_stale: boolean;
 };
 
-const styleUrl = 'https://tiles.openfreemap.org/styles/positron';
+const styleUrl = 'https://tiles.openfreemap.org/styles/liberty';
 const departmentNameByCode: Record<string, string> = {
   '05': 'ANTIOQUIA', '08': 'ATLÁNTICO', '11': 'BOGOTÁ D.C.', '13': 'BOLÍVAR', '15': 'BOYACÁ',
   '17': 'CALDAS', '18': 'CAQUETÁ', '19': 'CAUCA', '20': 'CESAR', '23': 'CÓRDOBA',
