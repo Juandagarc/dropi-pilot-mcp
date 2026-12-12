@@ -118,7 +118,7 @@ export default function MapExplorer({ demo }: { demo: boolean }) {
   const departmentById = useMemo(() => new Map((catalog?.departments || []).map((row) => [String(row.id), row])), [catalog]);
   const cities = useMemo(() => (catalog?.cities || []).map((city) => ({
     ...city,
-    department: city.department || departmentById.get(String(city.dropi_department_id))?.name || departmentNameByCode[city.department_code || ''] || '',
+    department: departmentNameByCode[city.department_code || ''] || city.department || departmentById.get(String(city.dropi_department_id))?.name || '',
   })), [catalog, departmentById]);
   citiesRef.current = cities;
   const departments = useMemo(() => [...new Set(cities.map((city) => city.department).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es')), [cities]);

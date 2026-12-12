@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 import hashlib
 import json
 import os
@@ -12,10 +13,10 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -1120,10 +1121,10 @@ def _aggregate_map_orders(orders: list[dict[str, str]]) -> list[dict[str, Any]]:
 
 
 @app.get("/api/map/geometry/{layer}")
-async def get_map_geometry(layer: str):
+async def get_map_geometry(layer: str, request: Request):
     files = {
-        "municipalities": "colombia-municipios-lite.geojson",
-        "departments": "colombia-departamentos-lite.geojson",
+        "municipalities": "colombia-municipios-lite.geojson.gz",
+        "departments": "colombia-departamentos-lite.geojson.gz",
     }
     file_name = files.get(layer)
     if not file_name:
@@ -1131,7 +1132,21 @@ async def get_map_geometry(layer: str):
     path = _STATIC_GEO_DIR / file_name
     if not path.is_file():
         raise HTTPException(503, "La capa geográfica oficial aún no está disponible.")
-    return FileResponse(path, media_type="application/json", headers={"Cache-Control": "public, max-age=86400"})
+    if "gzip" not in request.headers.get("accept-encoding", "").casefold():
+        return Response(
+            content=gzip.decompress(path.read_bytes()),
+            media_type="application/json",
+            headers={"Cache-Control": "public, max-age=86400", "Vary": "Accept-Encoding"},
+        )
+    return FileResponse(
+        path,
+        media_type="application/json",
+        headers={
+            "Cache-Control": "public, max-age=86400",
+            "Content-Encoding": "gzip",
+            "Vary": "Accept-Encoding",
+        },
+    )
 
 
 @app.get("/api/map/catalog")

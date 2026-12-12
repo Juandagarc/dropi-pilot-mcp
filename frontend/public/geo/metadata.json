@@ -5,6 +5,7 @@
   "fetched_at": "2026-12-11",
   "source_feature_count": 1123,
   "municipality_geometry": "Simplified to 5% with mapshaper; coordinate precision 0.0001 degrees; preserve shapes.",
+  "geometry_transport": "Precompressed gzip; API serves JSON with Content-Encoding: gzip and returns uncompressed JSON to clients that do not advertise gzip.",
   "department_geometry": "Derived by dissolving municipality polygons by the first two DIVIPOLA digits; simplified to 2%.",
   "base_map": "OpenFreeMap Positron; OpenStreetMap contributors",
   "dropi_catalog": "backend/data/dropi_cities_snapshot.json is a dated fallback; live mode refreshes list_departments and search_cities."
