@@ -1453,6 +1453,7 @@ async def get_stock_combos(demo: bool = True) -> dict[str, Any]:
                         "suggested_price": sug,
                         "cost": sp,
                         "image_url": p.get("image_url", ""),
+                        "images": p.get("images", []),
                         "category": p.get("category", "General"),
                         "status": st,
                     })

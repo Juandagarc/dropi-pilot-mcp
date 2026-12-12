@@ -93,9 +93,34 @@ def parse_toon_items(text: str) -> list[dict[str, str]]:
 
 
 def parse_toon_products(text: str) -> list[dict[str, Any]]:
-    """Parse Dropi's `list_products` TOON output into product dicts with image_url and category."""
+    """Parse Dropi product TOON in both row and list formats, including image/gallery URL variants."""
     blocks = re.split(r'\r?\n\s*-\s+id:\s*', "\n" + text.strip())
     out: list[dict[str, Any]] = []
+
+    def image_urls(block: str) -> list[str]:
+        found: list[str] = []
+        seen: set[str] = set()
+        lines = block.splitlines()
+        image_key = re.compile(r'(?:image|img|photo|foto|picture|thumbnail|thumb|cover|portada|gallery|galeria|urlS3)', re.I)
+        url_pattern = re.compile(r'https?://[^\s"\'<>]+', re.I)
+        for index, line in enumerate(lines):
+            urls = url_pattern.findall(line)
+            keyed = bool(image_key.search(line))
+            if keyed and not urls:
+                for candidate in lines[index + 1:index + 3]:
+                    candidate = candidate.strip().strip('"\'')
+                    if candidate.startswith(('https://', 'http://')):
+                        urls.extend(url_pattern.findall(candidate))
+                        break
+                    if candidate and ':' in candidate:
+                        break
+            for url in urls:
+                url = url.rstrip(',]})')
+                if (url and url not in seen and (keyed or re.search(r'\.(?:jpe?g|png|webp|gif|avif)(?:[?#]|$)', url, re.I))):
+                    seen.add(url)
+                    found.append(url)
+        return found[:30]
+
     for b in blocks[1:]:
         m_name = re.search(r'\r?\n\s*name:\s*(.+)', b)
         if not m_name:
@@ -106,8 +131,7 @@ def parse_toon_products(text: str) -> list[dict[str, Any]]:
         sug = (re.search(r'\r?\n\s*suggested_price:\s*(\d+(?:\.\d+)?)', b) or [None, sale])[1]
         stk = (re.search(r'\r?\n\s*stock:\s*(\d+)', b) or [None, "0"])[1]
         cat = (re.search(r'\r?\n\s*categories\[\d+\]:\s*(.+)', b) or [None, "Dropi"])[1].strip()
-        m_gal = re.search(r'gallery\[\d+\]\{urlS3\}:([\s\S]*?)(?:\r?\n\s*(?:variations|categories|attributes)\b|\Z)', b)
-        images = re.findall(r'https?://[^\s"]+', m_gal.group(1)) if m_gal else []
+        images = image_urls(b)
         img = images[0] if images else ""
         m_type = re.search(r'\r?\n\s*(?:type|product_type|ptype|tipo):\s*["\']?([A-Za-z_]+)', b)
         m_variations = re.search(r'\r?\n\s*variations\[(\d+)\]', b)
@@ -127,6 +151,41 @@ def parse_toon_products(text: str) -> list[dict[str, Any]]:
             "type": product_type,
             "image_url": img,
             "images": images,
+        })
+    if out:
+        return out
+
+    # Some MCP responses use a flat TOON table instead of YAML-like product blocks.
+    for row in parse_toon_items(text):
+        values = {re.sub(r'[^a-z0-9]', '', str(key).lower()): value for key, value in row.items()}
+        pid = values.get('id') or values.get('productid') or values.get('dropiproductid')
+        name = values.get('name') or values.get('title')
+        if not pid or not name:
+            continue
+        images = image_urls('\n'.join(f'{key}: {value}' for key, value in row.items()))
+        try:
+            sale = float(str(values.get('saleprice') or values.get('price') or 0).replace(',', ''))
+        except (TypeError, ValueError):
+            sale = 0.0
+        try:
+            suggested = float(str(values.get('suggestedprice') or sale).replace(',', ''))
+        except (TypeError, ValueError):
+            suggested = sale
+        try:
+            stock = int(float(str(values.get('stock') or 0).replace(',', '')))
+        except (TypeError, ValueError):
+            stock = 0
+        out.append({
+            'id': str(pid).strip().strip('"'),
+            'sku': str(values.get('sku') or values.get('reference') or '').strip(),
+            'name': str(name).strip().strip('"'),
+            'sale_price': sale,
+            'suggested_price': suggested,
+            'stock': stock,
+            'category': str(values.get('category') or values.get('categories') or 'Dropi').strip(),
+            'type': str(values.get('type') or values.get('producttype') or 'SIMPLE').upper(),
+            'image_url': images[0] if images else '',
+            'images': images,
         })
     return out
 

@@ -55,6 +55,30 @@ const pill = (sem: string): React.CSSProperties => ({
   color: INK,
 });
 
+const productImageUrl = (product: any): string => {
+  const values = [
+    product?.image_url, product?.imageUrl, product?.image, product?.thumbnail_url, product?.thumbnail,
+    product?.cover, product?.photo, product?.foto, product?.picture, product?.img,
+    ...(Array.isArray(product?.images) ? product.images : []),
+    ...(Array.isArray(product?.gallery) ? product.gallery : []),
+  ];
+  for (const value of values) {
+    const url = typeof value === 'string' ? value : value && typeof value === 'object'
+      ? value.url || value.urlS3 || value.image_url || value.src || '' : '';
+    if (typeof url === 'string' && /^https?:\/\//i.test(url.trim())) return url.trim();
+  }
+  return '';
+};
+
+function ProductImage({ product, alt, size = 40, imageStyle = {} }: {
+  product: any; alt: string; size?: number; imageStyle?: React.CSSProperties;
+}) {
+  const [failed, setFailed] = useState(false);
+  const src = productImageUrl(product);
+  if (!src || failed) return <Package size={size} color="#94A3B8" aria-label="Imagen no disponible" />;
+  return <img src={src} alt={alt} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} style={imageStyle} />;
+}
+
 const TOOL_DEFAULTS: Record<string, string> = {
   list_orders: '{\n  "from": "2026-12-01",\n  "until": "2026-12-07",\n  "start": 0,\n  "result_number": 20\n}',
   get_order: '{\n  "id": "99758305"\n}',
@@ -97,8 +121,6 @@ export default function App() {
 
   const [stock, setStock] = useState<any[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
-  const [opportunities, setOpportunities] = useState<any[]>([]);
-  const [freightWarning, setFreightWarning] = useState('');
   const [catalogMeta, setCatalogMeta] = useState<any>(null);
   const [prodQuery, setProdQuery] = useState('');
   const [prodById, setProdById] = useState(false);
@@ -146,15 +168,6 @@ export default function App() {
     fetch('/api/webhooks').then((r) => r.json()).then((d) => setWebhooks(d.webhooks || [])).catch(() => {});
     fetch(`/api/pilar2/pre-dispatch?${q}`).then((r) => r.json()).then((d) => setPreDispatch(d.items || [])).catch(() => {});
     loadPnl(isDemo);
-    fetch(`/api/opportunities?${q}`).then((r) => r.json()).then((d) => {
-      setOpportunities(d.opportunities || []);
-      setFreightWarning(d.warning || d.freight_warning || '');
-      if (d.connection_revoked) {
-        setConnected(false);
-        setShowLanding(true);
-        setDemoMode(false);
-      }
-    }).catch(() => {});
     fetch(`/api/pilar4/stock-combos?${q}`).then((r) => r.json()).then((d) => {
       setStock(d.items || []);
       setCategories(d.categories || []);
@@ -974,55 +987,6 @@ export default function App() {
 
       {tab === 'pilar4' && (
         <div style={{ display: 'grid', gap: 18 }}>
-          {opportunities.length > 0 && (
-            <div style={cartoonCard}>
-              <h2 style={{ marginTop: 0, fontSize: 20, fontWeight: 900 }}>Scanner de Oportunidades (Órdenes Reales)</h2>
-              <p style={{ color: '#475569', fontSize: 13, marginBottom: 8 }}>
-                Detecta qué combinaciones de <strong>Ciudad + Transportadora</strong> tienen mayor tasa de entrega real para escalar pauta.
-              </p>
-              {freightWarning && <p style={{ color: '#9A3412', fontSize: 12, fontWeight: 700, background: '#FFF7ED', border: '1px solid #FDBA74', borderRadius: 8, padding: '8px 10px', margin: '0 0 8px' }}>{freightWarning}</p>}
-              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12, fontSize: 11, fontWeight: 700, color: '#334155', background: '#FFF8EE', border: `2px solid ${INK}`, borderRadius: 10, padding: '8px 12px' }}>
-                <span>🚀 <strong>Subir Pauta:</strong> ≥85% entrega (≥2 órdenes)</span>
-                <span>·</span>
-                <span>⚠️ <strong>Flete Muy Alto:</strong> flete &gt;25% del ticket</span>
-                <span>·</span>
-                <span>🛑 <strong>Pausar Ruta:</strong> &lt;70% entrega (≥2 órdenes)</span>
-                <span>·</span>
-                <span>🔍 <strong>Pocas Órdenes:</strong> muestra &lt;2 órdenes</span>
-              </div>
-              <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-                  <thead>
-                    <tr style={{ borderBottom: `2.5px solid ${INK}`, textAlign: 'left' }}>
-                      <th style={{ padding: 10 }}>Ciudad · Transportadora</th>
-                      <th style={{ padding: 10 }}>Entregados</th>
-                      <th style={{ padding: 10 }}>Devueltos</th>
-                      <th style={{ padding: 10 }}>Tasa Entrega</th>
-                      <th style={{ padding: 10 }}>Ticket Prom.</th>
-                      <th style={{ padding: 10 }}>Flete cotizado</th>
-                      <th style={{ padding: 10 }}>Acción Recomendada</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {opportunities.map((op) => (
-                      <tr key={op.segment} style={{ borderBottom: '1.5px solid #E2E8F0' }}>
-                        <td style={{ padding: 10, fontWeight: 800 }}>{op.segment}</td>
-                        <td style={{ padding: 10 }}>{op.delivered}</td>
-                        <td style={{ padding: 10 }}>{op.returned}</td>
-                        <td style={{ padding: 10, fontWeight: 800 }}>{op.delivery_rate}%</td>
-                        <td style={{ padding: 10 }}>${Number(op.avg_ticket || 0).toLocaleString()}</td>
-                        <td style={{ padding: 10, fontWeight: 700, color: (op.freight_pct || 0) > 25 ? '#DC2626' : '#0F172A' }}>
-                          {op.avg_freight ? `$${Number(op.avg_freight).toLocaleString()} (${op.freight_pct}%)` : 'Sin dato real'}
-                        </td>
-                        <td style={{ padding: 10 }}><span style={pill(op.verdict.includes('Pausar') || op.verdict.includes('Flete') || op.verdict.includes('EVITAR') || op.verdict.includes('FLETE') ? 'RED' : op.verdict.includes('Subir') || op.verdict.includes('ESCALAR') ? 'GREEN' : 'YELLOW')}>{op.verdict}</span></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-
           <div style={cartoonCard}>
             <div style={{ marginBottom: 14 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
@@ -1032,6 +996,7 @@ export default function App() {
                     Busca por nombre, SKU o ID y filtra por categoría, rango de precio o stock disponible.
                   </p>
                   {catalogMeta?.warning && <p style={{ margin: '6px 0 0', fontSize: 12, color: catalogMeta.mode === 'catalog_stale' || catalogMeta.mode === 'unavailable' ? '#9A3412' : '#475569', fontWeight: catalogMeta.mode === 'catalog_stale' ? 700 : 500 }}>{catalogMeta.warning}</p>}
+              {stock.length > 0 && stock.every((product) => !productImageUrl(product)) && catalogMeta?.mode !== 'demo' && <p role="status" style={{ margin: '6px 0 0', fontSize: 12, color: '#9A3412', fontWeight: 700 }}>Esta copia del catálogo no contiene fotos. Las imágenes aparecerán cuando Dropi vuelva a entregar las imágenes del catálogo.</p>}
                 </div>
               </div>
               <form
@@ -1174,11 +1139,7 @@ export default function App() {
                   >
                     <div>
                       <div style={{ height: 150, background: '#FFFFFF', borderBottom: `2px solid ${INK}`, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', position: 'relative' }}>
-                        {s.image_url ? (
-                          <img src={s.image_url} alt={s.name} style={{ width: '100%', height: '100%', objectFit: 'contain', padding: 8 }} />
-                        ) : (
-                          <Package size={40} color="#94A3B8" />
-                        )}
+                        <ProductImage product={s} alt={s.name} size={40} imageStyle={{ width: '100%', height: '100%', objectFit: 'contain', padding: 8 }} />
                         <span style={{ ...pill(s.status === 'CRITICAL' ? 'RED' : s.status === 'LOW_STOCK' ? 'YELLOW' : 'GREEN'), position: 'absolute', top: 8, right: 8 }}>
                           {s.stock} uds
                         </span>
@@ -1233,11 +1194,7 @@ export default function App() {
                     style={{ width: '100%', maxWidth: 520, background: '#FFF8EE', border: `3px solid ${INK}`, borderRadius: 20, boxShadow: `8px 8px 0px ${INK}`, overflow: 'hidden' }}
                   >
                     <div style={{ height: 240, background: '#FFFFFF', borderBottom: `2.5px solid ${INK}`, display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative', padding: 16 }}>
-                      {activeImg ? (
-                        <img src={activeImg} alt={selectedProduct.name} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
-                      ) : (
-                        <Package size={56} color="#94A3B8" />
-                      )}
+                      <ProductImage product={{ image_url: activeImg }} alt={selectedProduct.name} size={56} imageStyle={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
                       <span style={{ ...pill(selectedProduct.status === 'CRITICAL' ? 'RED' : selectedProduct.status === 'LOW_STOCK' ? 'YELLOW' : 'GREEN'), position: 'absolute', top: 12, left: 12 }}>
                         {selectedProduct.stock} uds disponibles
                       </span>
