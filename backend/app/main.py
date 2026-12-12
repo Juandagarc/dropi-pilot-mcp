@@ -68,6 +68,7 @@ _STATE: dict[str, Any] = {
     "read_only_lock": True,
     "access_token": None,
     "client": DropiMcpClient(access_token=None, read_only_lock=True),
+    "marketia_token_cache": None,
     "client_ids": {},
     "webhooks": [],
     "webhook_deliveries": [],
@@ -368,8 +369,78 @@ def _mark_dropi_session_revoked() -> str:
     return warning
 
 
+def _load_qilian_token(force: bool = False) -> str | None:
+    """Read the latest rotated Dropi token from Marketia's encrypted connection vault."""
+    cache = _STATE.get("marketia_token_cache")
+    if not force and isinstance(cache, dict) and cache.get("expires_at", 0) > time.monotonic():
+        return cache.get("token")
+
+    db_url = os.getenv("MARKETIA_DB_URL")
+    enc_key = os.getenv("MARKETIA_ENCRYPTION_KEY")
+    if not db_url or not enc_key:
+        return None
+
+    conn = None
+    try:
+        import psycopg2
+        from cryptography.fernet import Fernet
+
+        conn = psycopg2.connect(db_url, connect_timeout=5)
+        conn.set_session(readonly=True, autocommit=True)
+        cur = conn.cursor()
+        cur.execute("SET statement_timeout TO '5s'")
+        cur.execute(
+            "SELECT estado, access_token_cifrado FROM dropi_mcp_conexiones "
+            "WHERE organization_id = 21 LIMIT 1"
+        )
+        row = cur.fetchone()
+        cur.close()
+        token = None
+        if row and row[0] == "conectado" and row[1]:
+            token = Fernet(enc_key.encode()).decrypt(row[1].encode()).decode()
+        _STATE["marketia_token_cache"] = {"token": token, "expires_at": time.monotonic() + 10}
+        return token
+    except Exception as exc:
+        logger.warning("No se pudo sincronizar la sesión Dropi con el software privado: %s", type(exc).__name__)
+        raise
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def _on_qilian_token_change(token: str | None) -> None:
+    previous = _STATE.get("access_token")
+    _STATE["access_token"] = token
+    if token:
+        _STATE["dropi_catalog_last_error"] = None
+    elif previous:
+        _STATE["dropi_catalog_last_error"] = "La conexión Dropi no está activa en el software privado."
+    if token != previous:
+        _STATE["map_catalog_cache"] = None
+        _STATE["map_history_cache"] = {}
+        _STATE["freight_estimate_cache"] = {}
+
+
+def _sync_qilian_token(force: bool = False) -> None:
+    client: DropiMcpClient = _STATE["client"]
+    if not client.token_provider:
+        return
+    try:
+        token = client.token_provider(force)
+    except Exception:
+        return
+    if token != client.access_token:
+        client.access_token = token
+        client.session_id = None
+        client.last_error = None if token else "La conexión Dropi no está activa en el software privado."
+        client._resource_cache.clear()
+        _on_qilian_token_change(token)
+
+
 def _dropi_revocation_warning() -> str | None:
     client: DropiMcpClient = _STATE["client"]
+    current_error = str(getattr(client, "last_error", "") or _STATE.get("dropi_catalog_last_error") or "")
+    _sync_qilian_token(force=_is_revoked_message(current_error))
     last_error = str(getattr(client, "last_error", "") or "")
     if last_error and _is_revoked_message(last_error):
         return _mark_dropi_session_revoked()
@@ -504,28 +575,27 @@ def _get_dropi_coverage_snapshot() -> dict[str, Any]:
 
 def _is_revoked_message(message: str) -> bool:
     lowered = message.casefold()
-    return any(marker in lowered for marker in ("revoked", "token has been revoked", "invalid token", "expired token", "token expired", "unauthorized", "401", "sesion mcp no valida", "sesión mcp no válida"))
+    return any(marker in lowered for marker in ("revoked", "token has been revoked", "invalid token", "expired token", "token expired", "unauthorized", "401", "403", "sesion mcp no valida", "sesión mcp no válida"))
 
 
 def _autoload_qilian_token() -> None:
-    db_url = os.getenv("MARKETIA_DB_URL")
-    enc_key = os.getenv("MARKETIA_ENCRYPTION_KEY")
-    if not db_url or not enc_key or _STATE["access_token"]:
+    client: DropiMcpClient = _STATE["client"]
+    client.token_provider = _load_qilian_token
+    client.on_token_change = _on_qilian_token_change
+    if _STATE["access_token"]:
         return
     try:
-        import psycopg2
-        from cryptography.fernet import Fernet
-        conn = psycopg2.connect(db_url)
-        cur = conn.cursor()
-        cur.execute("SELECT access_token_cifrado FROM dropi_mcp_conexiones WHERE organization_id = 21 LIMIT 1")
-        row = cur.fetchone()
-        conn.close()
-        if row and row[0]:
-            tok = Fernet(enc_key.encode()).decrypt(row[0].encode()).decode()
+        tok = _load_qilian_token(force=True)
+        if tok:
             _STATE["access_token"] = tok
-            _STATE["client"] = DropiMcpClient(access_token=tok, read_only_lock=_STATE["read_only_lock"])
-    except Exception:
-        pass
+            _STATE["client"] = DropiMcpClient(
+                access_token=tok,
+                read_only_lock=_STATE["read_only_lock"],
+                token_provider=_load_qilian_token,
+                on_token_change=_on_qilian_token_change,
+            )
+    except Exception as exc:
+        logger.warning("No se pudo cargar la sesión Dropi del software privado: %s", type(exc).__name__)
 
 
 _autoload_qilian_token()
@@ -693,6 +763,7 @@ async def list_all_orders(
     until_date: date | None = None,
 ) -> dict[str, Any]:
     client: DropiMcpClient = _STATE["client"]
+    await client.sync_access_token()
     until_d = until_date or date.today()
     frm_d = from_date or (until_d - timedelta(days=179))
     if frm_d > until_d:
@@ -896,14 +967,27 @@ def _parse_order_detail(raw: str, order_id: str) -> dict[str, Any]:
 @app.get("/api/orders/{order_id}")
 async def get_order_detail(order_id: str, demo: bool = True) -> dict[str, Any]:
     client: DropiMcpClient = _STATE["client"]
-    if demo or not client.access_token:
+    if demo:
         raw = f'order_id: "{order_id}"\nstatus: PENDIENTE\ncustomer:\n  name: Cliente Demo\n  phone: "3124840195"\n  address: Cra 15 # 45-20\n  city: BOGOTA\nitems[1]{{product_id,product_name,qty,unit_price,subtotal}}:\n  2024557,HER LOSS FEROMONAS,1,99900,99900\ntotal: 99900\ncurrency: COP\ntracking_code: ""'
         order = _parse_order_detail(raw, order_id)
         order["shipment_history"] = []
         order["shipment_history_state"] = "demo"
         return {"mode": "demo", "order_id": order_id, "raw": raw, "order": order}
-    res = await client.call_tool("get_order", {"id": str(order_id)})
+    await client.sync_access_token()
+    if not client.access_token:
+        raise HTTPException(401, "Dropi no está conectado. Los datos de demostración no se muestran en una consulta real.")
+    try:
+        res = await client.call_tool("get_order", {"id": str(order_id)})
+    except Exception as exc:
+        if _is_revoked_message(str(exc)) or _dropi_revocation_warning():
+            raise HTTPException(401, _mark_dropi_session_revoked()) from None
+        raise HTTPException(502, "Dropi no pudo entregar el detalle de este pedido. Intenta de nuevo.") from None
     raw = res.get("raw", "")
+    result = res.get("result")
+    if isinstance(result, dict) and result.get("isError"):
+        if _is_revoked_message(raw) or _dropi_revocation_warning():
+            raise HTTPException(401, _mark_dropi_session_revoked())
+        raise HTTPException(502, "Dropi no devolvió el detalle de este pedido.")
     order = _parse_order_detail(raw, order_id)
     history = await asyncio.to_thread(_marketia_shipment_history, order_id)
     order["shipment_history"] = history["events"]

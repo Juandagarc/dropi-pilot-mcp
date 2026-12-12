@@ -772,9 +772,30 @@ export default function App() {
                               type="button"
                               onClick={async () => {
                                 setLoadingDetail(true);
+                                setOrdersError('');
                                 try {
                                   const r = await fetch(`/api/orders/${o.order_id}?demo=${demoMode}`);
-                                  setSelectedOrder(await r.json());
+                                  const data = await r.json();
+                                  if (!r.ok) {
+                                    setSelectedOrder(null);
+                                    setOrdersError(data.detail || 'No se pudo leer el detalle del pedido en Dropi.');
+                                    return;
+                                  }
+                                  const detail = data.order;
+                                  const hasOrderData = detail && (
+                                    detail.status || detail.created_at || detail.customer?.name ||
+                                    detail.tracking_code || (Array.isArray(detail.items) && detail.items.length > 0) ||
+                                    Number(detail.total) > 0
+                                  );
+                                  if (!hasOrderData) {
+                                    setSelectedOrder(null);
+                                    setOrdersError('Dropi no entregó los datos de este pedido. Inténtalo de nuevo y revisa el estado de conexión si continúa.');
+                                    return;
+                                  }
+                                  setSelectedOrder(data);
+                                } catch {
+                                  setSelectedOrder(null);
+                                  setOrdersError('No se pudo consultar el detalle en Dropi. Revisa la conexión e inténtalo de nuevo.');
                                 } finally {
                                   setLoadingDetail(false);
                                 }

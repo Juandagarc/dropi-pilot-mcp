@@ -1,13 +1,14 @@
 """Standalone Dropi MCP Client (Streamable HTTP 2025-03-26 + TOON parser + Read-Only Lock)."""
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import re
 import secrets
 import time
 from base64 import urlsafe_b64encode
-from typing import Any
+from typing import Any, Callable
 
 import httpx
 
@@ -22,6 +23,26 @@ STATIC_RESOURCES = (
     "dropi://orders/statuses",
     "dropi://products/categories",
 )
+
+_AUTH_FAILURE_MARKERS = (
+    "token has been revoked", "token revoked", "invalid token", "expired token", "token expired",
+    "invalid_grant", "unauthorized", "sesion mcp no valida", "sesión mcp no válida",
+)
+
+
+def _auth_failure_message(res: dict[str, Any]) -> str | None:
+    error = res.get("error")
+    if isinstance(error, dict):
+        message = str(error.get("message") or "")
+        if any(marker in message.casefold() for marker in _AUTH_FAILURE_MARKERS):
+            return message
+    result = res.get("result")
+    if isinstance(result, dict) and result.get("isError"):
+        content = result.get("content") or []
+        message = str(content[0].get("text") or "") if content and isinstance(content[0], dict) else ""
+        if any(marker in message.casefold() for marker in _AUTH_FAILURE_MARKERS):
+            return message
+    return None
 
 
 def generate_pkce_pair() -> tuple[str, str]:
@@ -207,9 +228,17 @@ def parse_toon_kv(text: str) -> dict[str, Any]:
 class DropiMcpClient:
     """Async client for Dropi's official MCP server with Read-Only Lock & resource cache."""
 
-    def __init__(self, access_token: str | None = None, read_only_lock: bool = True) -> None:
+    def __init__(
+        self,
+        access_token: str | None = None,
+        read_only_lock: bool = True,
+        token_provider: Callable[[bool], str | None] | None = None,
+        on_token_change: Callable[[str | None], None] | None = None,
+    ) -> None:
         self.access_token = access_token
         self.read_only_lock = read_only_lock
+        self.token_provider = token_provider
+        self.on_token_change = on_token_change
         self.session_id: str | None = None
         self.last_error: str | None = None
         self._request_id = int(time.time() * 1000) % 100000
@@ -219,6 +248,25 @@ class DropiMcpClient:
     def _next_request_id(self) -> int:
         self._request_id = (self._request_id + 1) % 100000
         return self._request_id
+
+    async def sync_access_token(self, *, force: bool = False) -> bool:
+        """Reload the shared OAuth token so a rotated token replaces the in-memory snapshot."""
+        if not self.token_provider:
+            return False
+        try:
+            token = await asyncio.to_thread(self.token_provider, force)
+        except Exception:
+            # A temporary database problem should not erase a token that may still work.
+            return False
+        if token == self.access_token:
+            return False
+        self.access_token = token
+        self.session_id = None
+        self._resource_cache.clear()
+        self.last_error = None if token else "La conexión Dropi no está activa en el software privado."
+        if self.on_token_change:
+            self.on_token_change(token)
+        return True
 
     def _headers(self) -> dict[str, str]:
         if not self.access_token:
@@ -281,19 +329,48 @@ class DropiMcpClient:
                 "Escudo Read-Only activo: `create_order` bloqueado. "
                 "Desactiva el bloqueo o envía confirmación humana explícita."
             )
-        if not self.session_id:
-            await self.initialize()
-        res = await self._post({
-            "jsonrpc": "2.0",
-            "id": self._next_request_id(),
-            "method": "tools/call",
-            "params": {"name": name, "arguments": arguments or {}},
-        })
+        await self.sync_access_token()
+        if not self.access_token:
+            raise RuntimeError("Dropi no está conectado en el software privado.")
+
+        async def request_tool() -> dict[str, Any]:
+            if not self.session_id:
+                await self.initialize()
+            return await self._post({
+                "jsonrpc": "2.0",
+                "id": self._next_request_id(),
+                "method": "tools/call",
+                "params": {"name": name, "arguments": arguments or {}},
+            })
+
+        res: dict[str, Any] | None = None
+        for attempt in range(2):
+            try:
+                res = await request_tool()
+            except httpx.HTTPStatusError as exc:
+                if (attempt == 0 and self.token_provider and exc.response.status_code in (401, 403)
+                        and await self.sync_access_token(force=True) and self.access_token):
+                    self.session_id = None
+                    continue
+                self.last_error = f"Dropi rechazó la sesión OAuth (HTTP {exc.response.status_code})."
+                raise
+            auth_error = _auth_failure_message(res)
+            if attempt == 0 and auth_error and self.token_provider:
+                changed = await self.sync_access_token(force=True)
+                if changed and self.access_token:
+                    self.session_id = None
+                    continue
+            if auth_error:
+                self.last_error = "Dropi rechazó la sesión OAuth; se requiere una conexión vigente."
+            break
+
+        if res is None:
+            raise RuntimeError("Dropi no respondió al consultar la herramienta MCP.")
         if "error" in res:
             raise RuntimeError(res["error"].get("message", "Error en Dropi MCP"))
         content = res.get("result", {}).get("content", [])
         text = content[0].get("text", "") if content else ""
-        if name == "list_products" and res.get("result", {}).get("isError"):
+        if name == "list_products" and res.get("result", {}).get("isError") and not _auth_failure_message(res):
             # Dropi can return a stale session bound to a different account role.
             # Re-initialize once before declaring the catalog unavailable.
             self.session_id = None
@@ -316,6 +393,9 @@ class DropiMcpClient:
         cached = self._resource_cache.get(uri)
         if cached and (now - cached[0]) < self._cache_ttl:
             return cached[1]
+        await self.sync_access_token()
+        if not self.access_token:
+            raise RuntimeError("Dropi no está conectado en el software privado.")
         if not self.session_id:
             await self.initialize()
         res = await self._post({
