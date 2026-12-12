@@ -151,7 +151,7 @@ export default function MapExplorer({ demo }: { demo: boolean }) {
   const [selectedMunicipality, setSelectedMunicipality] = useState('');
   const [citySearch, setCitySearch] = useState('');
   const [departmentFilter, setDepartmentFilter] = useState('');
-  const [metric, setMetric] = useState<'coverage' | 'cod' | 'orders' | 'delivery' | 'freight'>('coverage');
+  const [metric, setMetric] = useState<'coverage' | 'cod' | 'orders' | 'delivery' | 'freight'>('cod');
   const [days, setDays] = useState(30);
   const [products, setProducts] = useState<Product[]>([]);
   const [productQuery, setProductQuery] = useState('');
@@ -635,9 +635,9 @@ export default function MapExplorer({ demo }: { demo: boolean }) {
           <label className="map-field map-field--cod">Lugares con contraentrega<select value={codDestinationOptions.some((row) => row.city.dropi_city_id === selectedCityId) ? selectedCityId ?? '' : ''} onChange={(event) => { if (event.target.value) chooseCity(Number(event.target.value)); }}><option value="">Selecciona una localidad confirmada</option>{codDestinationOptions.map((row) => <option key={row.city.dropi_city_id} value={row.city.dropi_city_id}>{row.city.name} · {row.city.department || 'Departamento'} — {row.carriers.join(', ')} · desde {money(row.price)}</option>)}</select><small>{codScan ? `${codDestinationOptions.length} localidades cotizadas con COD para ${codScan.scenario.product_name || 'el producto de referencia'} · ${money(codScan.scenario.unit_price_cop)} x ${codScan.scenario.quantity} · corte ${dateTime(codScan.captured_at)}.` : `${codDestinationOptions.length} localidades con COD confirmado; la tarifa guardada es referencial${liveEstimateForSelectedCity?.cash_on_delivery ? ' y se actualizó con la cotización actual' : ''}.`}</small></label>
           {selectedCity && <div className="map-selected-destination"><strong>{selectedCity.name}</strong><span>{selectedCity.department} · municipio DANE {selectedCity.municipality_code || 'sin cruce'}</span>{destinationCities.length > 1 && <small>{destinationCities.length} localidades Dropi en este municipio</small>}</div>}
 
-          <div className="map-section-title"><strong>Capas del mapa</strong><span>Colores por municipio</span></div>
+          <div className="map-section-title"><strong>Capas del mapa</strong></div>
           <div className="map-metrics" role="group" aria-label="Variable del mapa">
-            {([['coverage', 'Cobertura'], ['cod', 'Contraentrega'], ['orders', 'Pedidos'], ['delivery', 'Entrega'], ['freight', 'Flete histórico']] as const).map(([value, label]) => <button key={value} type="button" className={metric === value ? 'is-selected' : ''} onClick={() => setMetric(value)}>{label}</button>)}
+            {([['cod', 'Contraentrega'], ['orders', 'Pedidos'], ['delivery', 'Entrega']] as const).map(([value, label]) => <button key={value} type="button" className={metric === value ? 'is-selected' : ''} onClick={() => setMetric(value)}>{label}</button>)}
           </div>
           <div className="freight-map__legend"><span className={`legend-swatch legend-${metric}`} /><span>{metric === 'coverage' ? 'Naranja = cobertura confirmada; gris = sin datos; salmón = sin transportadora confirmada' : metric === 'cod' ? codScan ? 'Verde = COD cotizado; salmón = sin COD para la referencia; gris = sin respuesta' : 'Verde = transportadoras con contraentrega confirmada; gris = sin datos' : metric === 'orders' ? 'Más pedidos en el periodo' : metric === 'delivery' ? 'Mayor tasa histórica de entrega' : 'Mayor flete real registrado en pedidos'}</span></div>
 
