@@ -1,0 +1,57 @@
+{
+  "566": {
+    "municipality_code": "76109",
+    "municipality_name": "Buenaventura",
+    "reason": "Bahía Málaga is a locality within Buenaventura."
+  },
+  "1483": {
+    "municipality_code": "73411",
+    "municipality_name": "Líbano",
+    "reason": "Dropi label explicitly names Líbano."
+  },
+  "1592": {
+    "municipality_code": "81065",
+    "municipality_name": "Arauquita",
+    "reason": "IGAC/DANE administrative boundary assignment for Puerto Jordán."
+  },
+  "1724": {
+    "municipality_code": "50001",
+    "municipality_name": "Villavicencio",
+    "reason": "Pompeya locality in Villavicencio."
+  },
+  "2021": {
+    "municipality_code": "05615",
+    "municipality_name": "Rionegro",
+    "reason": "San Antonio de Pereira is within Rionegro."
+  },
+  "2022": {
+    "municipality_code": "41524",
+    "municipality_name": "Palermo",
+    "reason": "Dropi label explicitly names Palermo."
+  },
+  "2120": {
+    "municipality_code": "50568",
+    "municipality_name": "Puerto Gaitán",
+    "reason": "Dropi label explicitly names Puerto Gaitán."
+  },
+  "2318": {
+    "municipality_code": "25430",
+    "municipality_name": "Madrid",
+    "reason": "Puente Piedra and La Punta localities in Madrid."
+  },
+  "1555": {
+    "municipality_code": "86865",
+    "municipality_name": "Valle del Guamuez",
+    "reason": "IGAC identifies El Tigre as a populated center in Valle del Guamuez."
+  },
+  "1955": {
+    "municipality_code": "50150",
+    "municipality_name": "Castilla La Nueva",
+    "reason": "DANE/Registraduría locality assignment for El Toro."
+  },
+  "376": {
+    "municipality_code": "76520",
+    "municipality_name": "Palmira",
+    "reason": "Rozo locality in Palmira."
+  }
+}

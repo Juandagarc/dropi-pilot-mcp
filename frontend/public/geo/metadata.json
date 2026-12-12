@@ -1,0 +1,11 @@
+{
+  "boundary_source": "Instituto Geográfico Agustín Codazzi (IGAC), FeatureServer/1 Municipios",
+  "boundary_url": "https://mapas2.igac.gov.co/server/rest/services/ordenamiento/instrumentospot/FeatureServer/1",
+  "boundary_code_field": "mpcodigo (DIVIPOLA municipality code)",
+  "fetched_at": "2026-12-11",
+  "source_feature_count": 1123,
+  "municipality_geometry": "Simplified to 5% with mapshaper; coordinate precision 0.0001 degrees; preserve shapes.",
+  "department_geometry": "Derived by dissolving municipality polygons by the first two DIVIPOLA digits; simplified to 2%.",
+  "base_map": "OpenFreeMap Positron; OpenStreetMap contributors",
+  "dropi_catalog": "backend/data/dropi_cities_snapshot.json is a dated fallback; live mode refreshes list_departments and search_cities."
+}

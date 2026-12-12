@@ -8,6 +8,15 @@ Construido para la **Hackatón Dropi 2026 (MCP)**, alineado con los 5 pilares of
 3. **P&L Real Post-Devolución:** Cruza `list_orders` (`ENTREGADO` vs `DEVOLUCION EXITOSA`), COGS, fletes de ida/vuelta y gasto en pauta para mostrar la utilidad neta real.
 4. **Radar de Stock & Simulador de Combos:** Velocidad de venta diaria + alertas de quiebre + simulador de márgenes (*Paga 2, lleva 3*).
 5. **Dev Hub Swagger & Guías Interactivas:** Consola estilo OpenAPI/Swagger para las 11 herramientas, 4 recursos `dropi://` y el prompt `analyze_sales`.
+6. **Mapa de Fletes:** Mapa navegable de Colombia con departamentos y 1.123 municipios, enlazado al catálogo de localidades Dropi; explora cobertura, pedidos y efectividad por municipio y compara tarifas actuales por producto.
+
+## Mapa de Fletes
+
+- Los municipios se trazan con límites simplificados del [IGAC](https://mapas2.igac.gov.co/server/rest/services/ordenamiento/instrumentospot/FeatureServer/1); el mapa base usa OpenFreeMap y OpenStreetMap.
+- El catálogo live consulta `list_departments` y `search_cities` de Dropi. El snapshot de respaldo se fecha y etiqueta como tal, y no habilita cotizaciones.
+- Las tarifas actuales vienen de `quote_shipping` para el destino, producto, valor, cantidad y modalidad seleccionados. La cobertura guardada y el histórico de pedidos se muestran como fuentes separadas.
+- `GET /api/map/catalog`, `GET /api/map/history`, `GET /api/map/geometry/{layer}` y `POST /api/freight/estimate` alimentan la vista.
+- Para compilar de forma reproducible, instala el frontend con `npm ci` usando `frontend/package-lock.json`.
 
 ## Quickstart
 
@@ -22,7 +31,7 @@ uvicorn app.main:app --reload --port 8080
 ### Frontend (React + Vite)
 ```bash
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 

@@ -152,6 +152,7 @@ class DropiMcpClient:
         self.access_token = access_token
         self.read_only_lock = read_only_lock
         self.session_id: str | None = None
+        self.last_error: str | None = None
         self._request_id = int(time.time() * 1000) % 100000
         self._resource_cache: dict[str, tuple[float, Any]] = {}
         self._cache_ttl = 86400.0  # 24h cache for static dropi:// resources
@@ -248,6 +249,7 @@ class DropiMcpClient:
                 raise RuntimeError(res["error"].get("message", "Error en Dropi MCP"))
             content = res.get("result", {}).get("content", [])
             text = content[0].get("text", "") if content else ""
+        self.last_error = text if res.get("result", {}).get("isError") else None
         return {"raw": text, "result": res.get("result", {})}
 
     async def read_resource(self, uri: str) -> Any:

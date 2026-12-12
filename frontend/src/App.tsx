@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
-import { BookOpen, Bot, Check, ClipboardList, Copy, Lock, Package, Rocket, ShieldCheck, TrendingUp, Unlock, Volume2 } from 'lucide-react';
+import React, { lazy, Suspense, useEffect, useState } from 'react';
+import { BookOpen, Bot, Check, ClipboardList, Copy, Lock, Map as MapIcon, Package, Rocket, ShieldCheck, TrendingUp, Unlock, Volume2 } from 'lucide-react';
+const MapExplorer = lazy(() => import('./MapExplorer'));
 
-type Tab = 'pilar0' | 'orders' | 'pilar1' | 'pilar2' | 'pilar3' | 'pilar4' | 'pilar5';
+type Tab = 'pilar0' | 'orders' | 'freight-map' | 'pilar1' | 'pilar2' | 'pilar3' | 'pilar4' | 'pilar5';
 
 interface PreDispatchItem {
   order_id: string;
@@ -357,6 +358,7 @@ export default function App() {
         {[
           ['pilar0', '0. Copiloto IA (En Vivo)', Bot],
           ['orders', 'Pedidos (Contraentrega)', ClipboardList],
+          ['freight-map', 'Mapa de Fletes', MapIcon],
           ['pilar1', '1. Configuración & Webhooks', ShieldCheck],
           ['pilar2', '2. Semáforo Pre-Despacho', ShieldCheck],
           ['pilar3', '3. P&L Real', TrendingUp],
@@ -414,6 +416,8 @@ export default function App() {
           );
         })}
       </nav>
+
+      {tab === 'freight-map' && <Suspense fallback={<div style={{ padding: 24, color: '#64748B' }}>Cargando mapa de fletes…</div>}><MapExplorer demo={demoMode} /></Suspense>}
 
       {tab === 'pilar0' && (
         <div style={{ display: 'grid', gap: 18 }}>

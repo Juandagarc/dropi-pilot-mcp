@@ -1,0 +1,441 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { GeoJSONSource, Map as MapLibreMap, NavigationControl, Popup } from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import './MapExplorer.css';
+
+type City = {
+  dropi_city_id: number;
+  name: string;
+  dropi_department_id?: number | null;
+  department?: string;
+  department_code?: string;
+  municipality_code?: string;
+  cod_dane?: string;
+  zip_code?: string;
+  mapping_method?: string;
+};
+type Coverage = {
+  city_id: number;
+  city: string;
+  department: string;
+  carrier: string;
+  covered: boolean;
+  reason_code: string;
+  price_min: number | null;
+  price_max: number | null;
+  updated_at: string | null;
+};
+type Route = {
+  city: string;
+  city_key: string;
+  carrier: string;
+  orders: number;
+  delivered: number;
+  returned: number;
+  in_process: number;
+  delivery_rate: number | null;
+  avg_ticket: number | null;
+  avg_freight: number | null;
+  freight_orders: number;
+};
+type Product = { id: string | number; type: string; name: string; sale_price: number; stock: number; sku?: string };
+type SelectedProduct = { product: Product; price: number; quantity: number };
+type CarrierQuote = {
+  carrier: string;
+  service: string;
+  shipping_cost: number | null;
+  insurance: number | null;
+  total_estimated: number | null;
+  trajectory: string;
+  available: boolean;
+  reason: string | null;
+};
+type Catalog = {
+  mode: string;
+  quote_enabled: boolean;
+  catalog_as_of: string | null;
+  destination_count: number;
+  mapped_count: number;
+  unmapped_count: number;
+  cities: City[];
+  departments: Array<{ id: string | number; name: string; department_code?: string }>;
+  warning?: string | null;
+  coverage: Coverage[];
+  coverage_mode: string;
+  coverage_as_of: string | null;
+  coverage_stale: boolean;
+};
+
+const styleUrl = 'https://tiles.openfreemap.org/styles/positron';
+const departmentNameByCode: Record<string, string> = {
+  '05': 'ANTIOQUIA', '08': 'ATLÁNTICO', '11': 'BOGOTÁ D.C.', '13': 'BOLÍVAR', '15': 'BOYACÁ',
+  '17': 'CALDAS', '18': 'CAQUETÁ', '19': 'CAUCA', '20': 'CESAR', '23': 'CÓRDOBA',
+  '25': 'CUNDINAMARCA', '27': 'CHOCÓ', '41': 'HUILA', '44': 'LA GUAJIRA', '47': 'MAGDALENA',
+  '50': 'META', '52': 'NARIÑO', '54': 'NORTE DE SANTANDER', '63': 'QUINDÍO', '66': 'RISARALDA',
+  '68': 'SANTANDER', '70': 'SUCRE', '73': 'TOLIMA', '76': 'VALLE DEL CAUCA', '81': 'ARAUCA',
+  '85': 'CASANARE', '86': 'PUTUMAYO', '88': 'SAN ANDRÉS Y PROVIDENCIA', '91': 'AMAZONAS',
+  '94': 'GUAINÍA', '95': 'GUAVIARE', '97': 'VAUPÉS', '99': 'VICHADA',
+};
+const money = (value: number | null | undefined) => value == null || !Number.isFinite(Number(value))
+  ? '—'
+  : Number(value).toLocaleString('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 });
+const dateTime = (value?: string | null) => {
+  if (!value) return 'sin fecha';
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.valueOf()) ? value : parsed.toLocaleString('es-CO', { dateStyle: 'medium', timeStyle: 'short' });
+};
+const normalize = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim().replace(/\s+/g, ' ');
+
+export default function MapExplorer({ demo }: { demo: boolean }) {
+  const mapNode = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<MapLibreMap | null>(null);
+  const citiesRef = useRef<City[]>([]);
+  const municipalityCentersRef = useRef(new Map<string, [number, number]>());
+  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const [history, setHistory] = useState<{ mode: string; days: number; orders_scanned: number; routes: Route[]; warning?: string | null } | null>(null);
+  const [catalogError, setCatalogError] = useState('');
+  const [selectedCityId, setSelectedCityId] = useState<number | null>(null);
+  const [selectedMunicipality, setSelectedMunicipality] = useState('');
+  const [citySearch, setCitySearch] = useState('');
+  const [departmentFilter, setDepartmentFilter] = useState('');
+  const [metric, setMetric] = useState<'coverage' | 'orders' | 'delivery' | 'freight'>('coverage');
+  const [days, setDays] = useState(30);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [productQuery, setProductQuery] = useState('');
+  const [productLoading, setProductLoading] = useState(false);
+  const [productWarning, setProductWarning] = useState('');
+  const [selectedProducts, setSelectedProducts] = useState<SelectedProduct[]>([]);
+  const [cashOnDelivery, setCashOnDelivery] = useState(true);
+  const [zipCode, setZipCode] = useState('');
+  const [neighborhood, setNeighborhood] = useState('');
+  const [direction, setDirection] = useState('');
+  const [estimate, setEstimate] = useState<{ carriers: CarrierQuote[]; warning?: string; as_of?: string; cached?: boolean } | null>(null);
+  const [estimating, setEstimating] = useState(false);
+  const [estimateError, setEstimateError] = useState('');
+  const [mapReady, setMapReady] = useState(false);
+  const [mapError, setMapError] = useState('');
+
+  const departmentById = useMemo(() => new Map((catalog?.departments || []).map((row) => [String(row.id), row])), [catalog]);
+  const cities = useMemo(() => (catalog?.cities || []).map((city) => ({
+    ...city,
+    department: city.department || departmentById.get(String(city.dropi_department_id))?.name || departmentNameByCode[city.department_code || ''] || '',
+  })), [catalog, departmentById]);
+  citiesRef.current = cities;
+  const departments = useMemo(() => [...new Set(cities.map((city) => city.department).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es')), [cities]);
+  const selectedCity = cities.find((city) => city.dropi_city_id === selectedCityId) || null;
+  const destinationCities = selectedMunicipality ? cities.filter((city) => city.municipality_code === selectedMunicipality) : [];
+  const selectedCoverage = useMemo(() => (catalog?.coverage || []).filter((row) => row.city_id === selectedCityId), [catalog, selectedCityId]);
+  const selectedRoutes = useMemo(() => {
+    if (!selectedCity) return [];
+    const target = normalize(selectedCity.name);
+    return (history?.routes || []).filter((route) => normalize(route.city) === target).sort((a, b) => b.orders - a.orders);
+  }, [history, selectedCity]);
+
+  const loadData = useCallback(async () => {
+    setCatalogError('');
+    const live = !demo;
+    try {
+      const [catalogResponse, historyResponse] = await Promise.all([
+        fetch(`/api/map/catalog?demo=${live ? 'false' : 'true'}`),
+        fetch(`/api/map/history?demo=${live ? 'false' : 'true'}&days=${days}`),
+      ]);
+      if (!catalogResponse.ok) throw new Error(`Catálogo: HTTP ${catalogResponse.status}`);
+      const catalogData = await catalogResponse.json() as Catalog;
+      setCatalog(catalogData);
+      const historyData = await historyResponse.json();
+      setHistory(historyData);
+      setSelectedCityId((current) => current && catalogData.cities.some((row) => row.dropi_city_id === current)
+        ? current
+        : catalogData.cities.find((row) => normalize(row.name) === 'BOGOTA')?.dropi_city_id ?? catalogData.cities[0]?.dropi_city_id ?? null);
+      if (catalogData.mode === 'unavailable') setCatalogError(catalogData.warning || 'Dropi no está disponible.');
+    } catch (error) {
+      setCatalogError(error instanceof Error ? error.message : 'No se pudo cargar el mapa.');
+    }
+  }, [demo, days]);
+
+  useEffect(() => { void loadData(); }, [loadData]);
+
+  useEffect(() => {
+    if (!mapNode.current || mapRef.current) return;
+    const map = new MapLibreMap({
+      container: mapNode.current,
+      style: styleUrl,
+      center: [-73.6, 4.2],
+      zoom: 4.7,
+      minZoom: 3.8,
+      maxZoom: 13,
+      attributionControl: {},
+      cooperativeGestures: true,
+    });
+    mapRef.current = map;
+    map.addControl(new NavigationControl({ showCompass: true, visualizePitch: true }), 'top-right');
+    map.on('load', async () => {
+      try {
+        const [municipalityResponse, departmentResponse] = await Promise.all([
+          fetch('/api/map/geometry/municipalities'), fetch('/api/map/geometry/departments'),
+        ]);
+        if (!municipalityResponse.ok || !departmentResponse.ok) throw new Error('No se pudieron cargar los límites municipales.');
+        const [municipalities, departmentGeo] = await Promise.all([municipalityResponse.json(), departmentResponse.json()]);
+        const centers = new Map<string, [number, number]>();
+        for (const feature of municipalities.features as GeoJSON.Feature[]) {
+          const code = String(feature.properties?.mpcodigo || '');
+          const points: [number, number][] = [];
+          const visit = (value: unknown) => {
+            if (!Array.isArray(value)) return;
+            if (value.length >= 2 && typeof value[0] === 'number' && typeof value[1] === 'number') points.push([value[0], value[1]]);
+            else value.forEach(visit);
+          };
+          const geometry = feature.geometry;
+          if (geometry && 'coordinates' in geometry) visit(geometry.coordinates);
+          else if (geometry && 'geometries' in geometry) geometry.geometries.forEach((child) => {
+            if ('coordinates' in child) visit(child.coordinates);
+          });
+          if (!code || !points.length) continue;
+          const xs = points.map((point) => point[0]);
+          const ys = points.map((point) => point[1]);
+          centers.set(code, [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2]);
+        }
+        municipalityCentersRef.current = centers;
+        map.addSource('municipalities', { type: 'geojson', data: municipalities as GeoJSON.FeatureCollection });
+        map.addSource('departments', { type: 'geojson', data: departmentGeo as GeoJSON.FeatureCollection });
+        map.addLayer({
+          id: 'municipality-fill', type: 'fill', source: 'municipalities',
+          paint: { 'fill-color': '#E4E9EC', 'fill-opacity': 0.57 },
+        });
+        map.addLayer({
+          id: 'municipality-outline', type: 'line', source: 'municipalities',
+          paint: { 'line-color': '#8C9BA5', 'line-width': ['interpolate', ['linear'], ['zoom'], 4, 0.25, 9, 0.7], 'line-opacity': 0.72 },
+        });
+        map.addLayer({
+          id: 'department-outline', type: 'line', source: 'departments',
+          paint: { 'line-color': '#334A5A', 'line-width': ['interpolate', ['linear'], ['zoom'], 4, 1.15, 8, 2], 'line-opacity': 0.88 },
+        });
+        map.addLayer({
+          id: 'selected-municipality-outline', type: 'line', source: 'municipalities',
+          filter: ['==', ['get', 'mpcodigo'], ''],
+          paint: { 'line-color': '#E95D0F', 'line-width': 3, 'line-opacity': 1 },
+        });
+        map.on('click', 'municipality-fill', (event) => {
+          const feature = map.queryRenderedFeatures(event.point, { layers: ['municipality-fill'] })[0];
+          const code = String(feature?.properties?.mpcodigo || '');
+          if (!code) return;
+          const entries = citiesRef.current.filter((city) => city.municipality_code === code);
+          setSelectedMunicipality(code);
+          setSelectedCityId(entries[0]?.dropi_city_id ?? null);
+          map.setFilter('selected-municipality-outline', ['==', ['get', 'mpcodigo'], code]);
+          const properties = feature.properties || {};
+          const popupContent = document.createElement('div');
+          const name = document.createElement('strong');
+          name.textContent = String(properties.mpnombre || 'Municipio');
+          const destinations = document.createElement('div');
+          destinations.textContent = `${entries.length} destino${entries.length === 1 ? '' : 's'} de Dropi`;
+          popupContent.append(name, destinations);
+          new Popup({ closeButton: false, closeOnClick: true, offset: 8 })
+            .setLngLat(event.lngLat)
+            .setDOMContent(popupContent)
+            .addTo(map);
+        });
+        map.on('mouseenter', 'municipality-fill', () => { map.getCanvas().style.cursor = 'pointer'; });
+        map.on('mouseleave', 'municipality-fill', () => { map.getCanvas().style.cursor = ''; });
+        map.on('error', (event) => {
+          if (event.error?.message?.includes('Failed to fetch') || event.error?.message?.includes('NetworkError')) {
+            setMapError('No se pudo cargar el mapa base. Verifica conexión a internet.');
+          }
+        });
+        setMapReady(true);
+      } catch (error) {
+        setMapError(error instanceof Error ? error.message : 'No se pudo inicializar el mapa.');
+      }
+    });
+    return () => { map.remove(); mapRef.current = null; };
+  }, []);
+
+  const metricFeatures = useMemo(() => {
+    if (!catalog || !mapReady) return;
+    const map = mapRef.current;
+    const source = map?.getSource('municipalities') as GeoJSONSource | undefined;
+    if (!source) return;
+    void fetch('/api/map/geometry/municipalities').then((response) => response.json()).then((collection: GeoJSON.FeatureCollection) => {
+      const citiesByCode = new Map<string, City[]>();
+      for (const city of cities) {
+        if (!city.municipality_code) continue;
+        citiesByCode.set(city.municipality_code, [...(citiesByCode.get(city.municipality_code) || []), city]);
+      }
+      const coverageByCity = new Map((catalog.coverage || []).map((row) => [row.city_id, row]));
+      const routesByName = new Map((history?.routes || []).map((route) => [normalize(route.city), route]));
+      const features = collection.features.map((feature) => {
+        const props = feature.properties || {};
+        const destinations = citiesByCode.get(String(props.mpcodigo)) || [];
+        const coverageRows = destinations.flatMap((city) => coverageByCity.has(city.dropi_city_id) ? [coverageByCity.get(city.dropi_city_id)!] : []);
+        const municipalityRoutes = destinations.map((city) => routesByName.get(normalize(city.name))).filter((row): row is Route => Boolean(row));
+        const delivered = municipalityRoutes.reduce((sum, row) => sum + row.delivered, 0);
+        const returned = municipalityRoutes.reduce((sum, row) => sum + row.returned, 0);
+        const actualFreights = municipalityRoutes.filter((row) => row.avg_freight != null);
+        return {
+          ...feature,
+          properties: {
+            ...props,
+            dropi_destinations: destinations.length,
+            covered_carriers: coverageRows.filter((row) => row.covered).length,
+            covered_count: coverageRows.filter((row) => row.covered && row.price_min != null).length,
+            coverage_min: Math.min(...coverageRows.map((row) => row.price_min).filter((value): value is number => value != null), Infinity),
+            orders: municipalityRoutes.reduce((sum, row) => sum + row.orders, 0),
+            delivered,
+            returned,
+            delivery_rate: delivered + returned ? delivered / (delivered + returned) * 100 : -1,
+            avg_freight: actualFreights.length ? actualFreights.reduce((sum, row) => sum + Number(row.avg_freight), 0) / actualFreights.length : -1,
+          },
+        };
+      });
+      source.setData({ ...collection, features });
+    }).catch(() => setMapError('No se pudo pintar la información municipal.'));
+  }, [catalog, history, cities, mapReady]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !map.getLayer('municipality-fill')) return;
+    const color = metric === 'coverage'
+      ? ['case', ['==', ['get', 'dropi_destinations'], 0], '#E4E9EC', ['==', ['get', 'covered_carriers'], 0], '#FDE6D7', ['step', ['get', 'covered_carriers'], '#FBC89F', 1, '#FA9B5C', 3, '#ED6B24', 8, '#B84311']]
+      : metric === 'orders'
+        ? ['case', ['==', ['get', 'orders'], 0], '#E4E9EC', ['step', ['get', 'orders'], '#D8F0FF', 1, '#A5DDF7', 5, '#5EBBE9', 15, '#227BB9']]
+        : metric === 'delivery'
+          ? ['case', ['<', ['get', 'delivery_rate'], 0], '#E4E9EC', ['step', ['get', 'delivery_rate'], '#E97C65', 40, '#F8CB75', 65, '#A9D994', 85, '#3E9D70']]
+          : ['case', ['<', ['get', 'avg_freight'], 0], '#E4E9EC', ['step', ['get', 'avg_freight'], '#DFE8F7', 18000, '#9AB6E2', 28000, '#5D87CB', 40000, '#315997']];
+    map.setPaintProperty('municipality-fill', 'fill-color', color as never);
+  }, [metric, catalog, history, mapReady]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (selectedMunicipality && map.getLayer('selected-municipality-outline')) {
+      map.setFilter('selected-municipality-outline', ['==', ['get', 'mpcodigo'], selectedMunicipality]);
+    }
+    if (selectedCity?.municipality_code && mapReady) {
+      const coords = municipalityCentersRef.current.get(selectedCity.municipality_code) || null;
+      if (coords) map.flyTo({ center: coords, zoom: Math.max(map.getZoom(), 7.2), duration: 950 });
+    }
+  }, [selectedMunicipality, selectedCity?.municipality_code, mapReady]);
+
+  const fitColombia = () => mapRef.current?.flyTo({ center: [-73.6, 4.2], zoom: 4.7, duration: 900 });
+  const chooseCity = (id: number) => {
+    const city = cities.find((row) => row.dropi_city_id === id);
+    setSelectedCityId(id);
+    setSelectedMunicipality(city?.municipality_code || '');
+    setEstimate(null);
+  };
+  const searchProducts = async () => {
+    if (demo) { setProductWarning('Activa Cuenta Real para buscar productos y estimar tarifas con Dropi.'); return; }
+    setProductLoading(true);
+    setProductWarning('');
+    try {
+      const params = new URLSearchParams({ q: productQuery, only_stock: 'true' });
+      const response = await fetch(`/api/products/search?${params}`);
+      const data = await response.json();
+      setProducts(data.items || []);
+      if (data.mode !== 'live') setProductWarning(data.warning || 'El catálogo de productos no respondió en vivo.');
+    } catch {
+      setProductWarning('No se pudo consultar el catálogo de productos.');
+    } finally { setProductLoading(false); }
+  };
+  const addProduct = (product: Product) => {
+    setSelectedProducts((current) => current.some((row) => String(row.product.id) === String(product.id))
+      ? current : [...current, { product, price: Number(product.sale_price) || 1, quantity: 1 }]);
+  };
+  const estimateFreight = async () => {
+    if (demo) { setEstimateError('Activa Cuenta Real para cotizar tarifas de Dropi.'); return; }
+    if (!selectedCity) { setEstimateError('Selecciona un destino disponible en el catálogo de Dropi.'); return; }
+    if (!selectedProducts.length) { setEstimateError('Agrega por lo menos un producto real de Dropi.'); return; }
+    setEstimating(true);
+    setEstimateError(''); setEstimate(null);
+    try {
+      const response = await fetch('/api/freight/estimate', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          dropi_city_id: selectedCity.dropi_city_id,
+          products: selectedProducts.map((row) => ({ product_id: Number(row.product.id), product_type: row.product.type || 'SIMPLE', price: row.price, quantity: row.quantity })),
+          cash_on_delivery: cashOnDelivery, zip_code: zipCode, neighborhood, direction,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Dropi no pudo cotizar con estos datos.');
+      setEstimate(data);
+    } catch (error) {
+      setEstimateError(error instanceof Error ? error.message : 'No se pudo estimar el flete.');
+    } finally { setEstimating(false); }
+  };
+
+  const filteredCities = useMemo(() => cities.filter((city) => (!departmentFilter || city.department === departmentFilter)
+    && (!citySearch || normalize(`${city.name} ${city.department}`).includes(normalize(citySearch)))), [cities, departmentFilter, citySearch]);
+
+  return (
+    <section className="freight-map" aria-label="Mapa interactivo de fletes Dropi">
+      <div className="freight-map__heading">
+        <div>
+          <span className="freight-map__eyebrow">DROPI · COBERTURA · RUTAS · ESTIMACIÓN</span>
+          <h2>Mapa de fletes de Colombia</h2>
+          <p>Explora departamentos y municipios, selecciona el destino y consulta tarifas con datos reales del pedido.</p>
+        </div>
+        <div className={`freight-map__status ${catalog?.mode === 'live' && history?.mode === 'live' && !demo ? 'is-live' : 'is-snapshot'}`}>
+          <span className="freight-map__status-dot" />
+          {demo ? 'Modo demo · sin cotización live' : catalog?.mode === 'live' ? 'Catálogo Dropi conectado' : 'Catálogo guardado · cotización desactivada'}
+        </div>
+      </div>
+
+      {(catalog?.warning || history?.warning || catalogError) && <div className="freight-map__notice">{catalogError || catalog?.warning || history?.warning}</div>}
+      <div className="freight-map__layout">
+        <aside className="freight-map__panel">
+          <div className="freight-map__panel-title"><div><strong>Destino Dropi</strong><span>{catalog ? `${catalog.destination_count.toLocaleString('es-CO')} destinos · ${catalog.mapped_count.toLocaleString('es-CO')} municipios enlazados` : 'Cargando catálogo…'}</span></div><button type="button" onClick={() => void loadData()} title="Actualizar catálogo e histórico" className="map-icon-button">↻</button></div>
+          <label className="map-field">Buscar destino<input value={citySearch} onChange={(event) => setCitySearch(event.target.value)} placeholder="Municipio o localidad" /></label>
+          <label className="map-field">Departamento<select value={departmentFilter} onChange={(event) => setDepartmentFilter(event.target.value)}><option value="">Todos los departamentos</option>{departments.map((department) => <option key={department} value={department}>{department}</option>)}</select></label>
+          <label className="map-field">Localidad del catálogo<select value={selectedCityId ?? ''} onChange={(event) => chooseCity(Number(event.target.value))}><option value="">Selecciona un destino</option>{filteredCities.map((city) => <option key={city.dropi_city_id} value={city.dropi_city_id}>{city.name} · {city.department || 'Departamento sin dato'}</option>)}</select></label>
+          {selectedCity && <div className="map-selected-destination"><strong>{selectedCity.name}</strong><span>{selectedCity.department} · municipio DANE {selectedCity.municipality_code || 'sin cruce'}</span>{destinationCities.length > 1 && <small>{destinationCities.length} localidades Dropi en este municipio</small>}</div>}
+
+          <div className="map-section-title"><strong>Capas del mapa</strong><span>Colores por municipio</span></div>
+          <div className="map-metrics" role="group" aria-label="Variable del mapa">
+            {([['coverage', 'Cobertura'], ['orders', 'Pedidos'], ['delivery', 'Entrega'], ['freight', 'Flete histórico']] as const).map(([value, label]) => <button key={value} type="button" className={metric === value ? 'is-selected' : ''} onClick={() => setMetric(value)}>{label}</button>)}
+          </div>
+          <div className="freight-map__legend"><span className={`legend-swatch legend-${metric}`} /><span>{metric === 'coverage' ? 'Más transportadoras con cobertura Dropi' : metric === 'orders' ? 'Más pedidos en el periodo' : metric === 'delivery' ? 'Mayor tasa histórica de entrega' : 'Mayor flete real registrado en pedidos'}</span></div>
+
+          <div className="map-section-title"><strong>Histórico operativo</strong><select aria-label="Periodo del histórico" value={days} onChange={(event) => setDays(Number(event.target.value))}>{[7, 30, 90, 180].map((value) => <option key={value} value={value}>{value} días</option>)}</select></div>
+          {selectedRoutes.length ? <div className="map-route-list">{selectedRoutes.slice(0, 4).map((route) => <div className="map-route" key={`${route.city}-${route.carrier}`}><div><strong>{route.carrier}</strong><span>{route.orders} pedidos · {route.delivered} entregados · {route.returned} devueltos</span></div><b>{route.delivery_rate == null ? '—' : `${route.delivery_rate}%`}<small>entrega</small></b><div className="map-route__money"><span>Ticket {money(route.avg_ticket)}</span><span>Flete pedido {route.avg_freight == null ? 'sin campo real' : money(route.avg_freight)}</span></div></div>)}</div> : <p className="map-empty-note">{history?.mode === 'live' ? 'Sin pedidos históricos para este destino en el periodo.' : 'Conecta Dropi para consultar entregas y devoluciones reales.'}</p>}
+          <div className="map-section-title"><strong>Cobertura por transportadora</strong><span>Snapshot Dropi</span></div>
+          {selectedCoverage.length ? <div className="map-coverage-list">{selectedCoverage.slice(0, 8).map((row, index) => <div className="map-coverage-row" key={`${row.carrier}-${index}`}><span className={row.covered ? 'coverage-check' : 'coverage-cross'}>{row.covered ? '✓' : '·'}</span><strong>{row.carrier}</strong><span>{row.price_min != null ? row.price_max != null && row.price_max !== row.price_min ? `${money(row.price_min)}–${money(row.price_max)}` : money(row.price_min) : row.covered ? 'Cubierta · sin precio guardado' : row.reason_code || 'No cubierta'}</span></div>)}</div> : <p className="map-empty-note">No hay transportadoras guardadas para esta localidad. La consulta live puede devolver otras opciones abajo.</p>}
+          <div className="map-data-note">Cobertura {catalog?.coverage_mode === 'snapshot' ? `${catalog.coverage_stale ? 'guardada (puede estar desactualizada), ' : 'registrada '}al ${dateTime(catalog.coverage_as_of)}` : 'no disponible'}. La tarifa de cobertura es referencia guardada, nunca reemplaza la cotización actual.</div>
+        </aside>
+
+        <div className="freight-map__map-wrap">
+          <div ref={mapNode} className="freight-map__canvas" />
+          <div className="freight-map__map-controls"><button type="button" onClick={fitColombia}>Ver Colombia</button><span>Arrastra · acerca/aleja · selecciona un municipio</span></div>
+          <div className="freight-map__source">Límites municipales: IGAC · Mapa base: OpenStreetMap / OpenFreeMap</div>
+          {mapError && <div className="freight-map__map-error">{mapError}</div>}
+          {!mapReady && !mapError && <div className="freight-map__map-loading">Cargando mapa de municipios…</div>}
+        </div>
+      </div>
+
+      <div className="freight-map__estimate">
+        <div className="freight-map__estimate-head"><div><span className="freight-map__eyebrow">COTIZADOR MULTIPRODUCTO</span><h3>Estima el envío para {selectedCity?.name || 'un destino Dropi'}</h3></div><button type="button" onClick={estimateFreight} disabled={estimating || demo || !selectedCity || !selectedProducts.length}>{estimating ? 'Consultando Dropi…' : 'Consultar tarifas en Dropi'}</button></div>
+        {demo && <div className="freight-map__notice">La demostración usa límites y catálogo guardado. Activa Cuenta Real para consultar tarifas y productos actuales.</div>}
+        <div className="freight-estimate-grid">
+          <div className="freight-estimate-form">
+            <div className="product-search-row"><input value={productQuery} onChange={(event) => setProductQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void searchProducts(); }} placeholder="Buscar producto Dropi por nombre o SKU" /><button type="button" onClick={searchProducts} disabled={productLoading || demo}>{productLoading ? 'Buscando…' : 'Buscar'}</button></div>
+            {productWarning && <p className="map-inline-warning">{productWarning}</p>}
+            {products.length > 0 && <div className="product-results">{products.slice(0, 6).map((product) => <button type="button" key={product.id} onClick={() => addProduct(product)}><span><strong>{product.name}</strong><small>{product.sku || `ID ${product.id}`} · Stock {product.stock}</small></span><b>{money(product.sale_price)}</b><i>+</i></button>)}</div>}
+            {selectedProducts.length > 0 && <div className="selected-products">{selectedProducts.map((row) => <div className="selected-product" key={row.product.id}><div><strong>{row.product.name}</strong><button type="button" onClick={() => setSelectedProducts((current) => current.filter((entry) => entry.product.id !== row.product.id))}>Quitar</button></div><label>Valor unitario<input type="number" min="1" value={row.price} onChange={(event) => setSelectedProducts((current) => current.map((entry) => entry.product.id === row.product.id ? { ...entry, price: Number(event.target.value) } : entry))} /></label><label>Cantidad<input type="number" min="1" max="100" value={row.quantity} onChange={(event) => setSelectedProducts((current) => current.map((entry) => entry.product.id === row.product.id ? { ...entry, quantity: Math.max(1, Number(event.target.value)) } : entry))} /></label></div>)}</div>}
+            <label className="map-cod-toggle"><input type="checkbox" checked={cashOnDelivery} onChange={(event) => setCashOnDelivery(event.target.checked)} /> Cobro contraentrega</label>
+            <div className="map-address-fields"><label> Código postal <input value={zipCode} onChange={(event) => setZipCode(event.target.value)} placeholder={selectedCity?.zip_code || 'Opcional'} /></label><label>Barrio<input value={neighborhood} onChange={(event) => setNeighborhood(event.target.value)} placeholder="Opcional" /></label><label>Dirección<input value={direction} onChange={(event) => setDirection(event.target.value)} placeholder="Opcional" /></label></div>
+          </div>
+          <div className="freight-quote-results">
+            {estimating && <div className="quote-placeholder">Consultando cotización en vivo a Dropi…</div>}
+            {estimateError && <div className="map-inline-warning">{estimateError}</div>}
+            {!estimate && !estimating && !estimateError && <div className="quote-placeholder">Selecciona un producto real, confirma el destino y solicita la cotización para ver opciones de transportadora.</div>}
+            {estimate && <>
+              <div className="quote-meta"><span>{estimate.warning}</span><small>{estimate.cached ? 'Caché de cotización · ' : 'Dropi en vivo · '}{dateTime(estimate.as_of)}</small></div>
+              <div className="carrier-quotes">{estimate.carriers.length ? estimate.carriers.map((carrier, index) => <article className={`carrier-quote ${carrier.available ? 'is-available' : 'is-unavailable'}`} key={`${carrier.carrier}-${carrier.service}-${index}`}><div><strong>{carrier.carrier || 'Transportadora'}</strong><span>{carrier.service || (carrier.available ? 'Servicio disponible' : 'No disponible')}</span></div><div className="carrier-quote__price"><b>{carrier.shipping_cost == null ? 'Sin tarifa' : money(carrier.shipping_cost)}</b>{carrier.insurance != null && <small>Seguro {money(carrier.insurance)}</small>}</div><div className="carrier-quote__total">{carrier.total_estimated == null ? carrier.reason || 'Dropi no devolvió tarifa para estos parámetros.' : `Total estimado ${money(carrier.total_estimated)}`}</div></article>) : <div className="quote-placeholder">Dropi no devolvió opciones de transportadora para estos datos.</div>}</div>
+            </>}
+          </div>
+        </div>
+        <div className="freight-map__fineprint">Las tarifas provienen de <strong>quote_shipping</strong> con destino, producto, valor, cantidad y modalidad seleccionados. El valor de cobertura guardado y los promedios históricos se muestran aparte; si Dropi no cotiza, no se infiere un precio.</div>
+      </div>
+    </section>
+  );
+}

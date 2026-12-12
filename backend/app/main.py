@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import os
 import re
 import time
@@ -12,8 +14,10 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.demo_data import DEMO_PNL, DEMO_PRE_DISPATCH, DEMO_STOCK_COMBOS
 from app.mcp_client import (
@@ -43,6 +47,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 
 # In-memory session state for single-tenant / hackathon demo use
 _STATE: dict[str, Any] = {
@@ -52,7 +57,18 @@ _STATE: dict[str, Any] = {
     "client_ids": {},
     "webhooks": [],
     "webhook_deliveries": [],
+    "dropi_catalog_last_error": None,
+    "map_catalog_cache": None,
+    "map_catalog_lock": asyncio.Lock(),
+    "map_coverage_cache": None,
+    "map_history_cache": {},
+    "freight_estimate_cache": {},
 }
+
+_DATA_DIR = Path(__file__).resolve().parents[1] / "data"
+_STATIC_GEO_DIR = Path(__file__).resolve().parents[1] / "static" / "geo"
+if not _STATIC_GEO_DIR.exists():
+    _STATIC_GEO_DIR = Path(__file__).resolve().parents[2] / "frontend" / "public" / "geo"
 
 
 def _dropi_catalog_cache(
@@ -270,6 +286,174 @@ async def _quote_city_rates(
         return {}
 
 
+def _load_map_snapshot() -> dict[str, Any]:
+    try:
+        return json.loads((_DATA_DIR / "dropi_cities_snapshot.json").read_text(encoding="utf-8"))
+    except Exception:
+        return {"captured_at": None, "cities": [], "departments": [], "destination_count": 0}
+
+
+def _load_city_overrides() -> dict[str, dict[str, str]]:
+    try:
+        return json.loads((_DATA_DIR / "dropi_city_municipality_overrides.json").read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _municipality_code_from_dane(value: str) -> str:
+    digits = re.sub(r"\D", "", str(value or ""))
+    if len(digits) < 5:
+        return ""
+    return digits.zfill(8)[:5]
+
+
+_DEPARTMENT_CODES_BY_NAME = {
+    "ARAUCA": "81", "GUAVIARE": "95", "CHOCO": "27", "VAUPES": "97",
+    "VICHADA": "99", "AMAZONAS": "91", "GUAINIA": "94", "GUAJIRA": "44",
+    "LA GUAJIRA": "44", "ARCHIPIELAGO DE SAN ANDRES": "88",
+}
+
+
+def _map_snapshot_fallback(warning: str) -> dict[str, Any]:
+    snapshot = _load_map_snapshot()
+    return {
+        "mode": "snapshot" if snapshot.get("cities") else "unavailable",
+        "quote_enabled": False,
+        "catalog_as_of": snapshot.get("captured_at"),
+        "destination_count": snapshot.get("destination_count", len(snapshot.get("cities", []))),
+        "mapped_count": snapshot.get("mapped_count", 0),
+        "unmapped_count": snapshot.get("unmapped_count", 0),
+        "cities": snapshot.get("cities", []),
+        "departments": snapshot.get("departments", []),
+        "warning": warning,
+    }
+
+
+async def _get_dropi_map_catalog() -> dict[str, Any]:
+    client: DropiMcpClient = _STATE["client"]
+    cache = _STATE.get("map_catalog_cache")
+    now = time.monotonic()
+    if cache and cache["expires_at"] > now:
+        return cache["data"]
+    if not client.access_token:
+        return _map_snapshot_fallback("Dropi no está conectado. Se muestra el último catálogo guardado; las cotizaciones en vivo están desactivadas.")
+
+    async with _STATE["map_catalog_lock"]:
+        cache = _STATE.get("map_catalog_cache")
+        now = time.monotonic()
+        if cache and cache["expires_at"] > now:
+            return cache["data"]
+        try:
+            department_res = await client.call_tool("list_departments", {})
+            if department_res.get("result", {}).get("isError"):
+                raise RuntimeError(department_res["raw"] or "Dropi rechazó la lista de departamentos.")
+            departments = parse_toon_items(department_res["raw"])
+            departments_by_id = {str(row.get("id", "")): row for row in departments}
+
+            cities_by_id: dict[str, dict[str, str]] = {}
+            for letter in "AEIOU":
+                city_res = await client.call_tool("search_cities", {"name": letter})
+                if city_res.get("result", {}).get("isError"):
+                    raise RuntimeError(city_res["raw"] or "Dropi rechazó la lista de localidades.")
+                cities_by_id.update({row["id"]: row for row in parse_toon_items(city_res["raw"]) if row.get("id")})
+
+            overrides = _load_city_overrides()
+            locations = []
+            for row in cities_by_id.values():
+                department = departments_by_id.get(str(row.get("department_id", "")), {})
+                override = overrides.get(str(row.get("id", "")), {})
+                municipality_code = override.get("municipality_code") or _municipality_code_from_dane(row.get("cod_dane", ""))
+                department_name = department.get("name", "")
+                department_code = (
+                    municipality_code[:2] if municipality_code
+                    else (department.get("department_code") or _DEPARTMENT_CODES_BY_NAME.get(_normalize_label(department_name).upper(), ""))
+                )
+                locations.append({
+                    "dropi_city_id": int(row["id"]) if str(row["id"]).isdigit() else row["id"],
+                    "name": row.get("name", ""),
+                    "dropi_department_id": int(row["department_id"]) if str(row.get("department_id", "")).isdigit() else None,
+                    "department": department_name,
+                    "department_code": department_code,
+                    "cod_dane": row.get("cod_dane", ""),
+                    "municipality_code": municipality_code,
+                    "zip_code": row.get("zip_code", ""),
+                    "mapping_method": "verified_locality_override" if override else ("dane_prefix" if municipality_code else "unmapped"),
+                })
+            locations.sort(key=lambda x: (x["department"], x["name"], str(x["dropi_city_id"])))
+            mapped_count = sum(bool(row["municipality_code"]) for row in locations)
+            data = {
+                "mode": "live",
+                "quote_enabled": True,
+                "catalog_as_of": datetime.now(timezone.utc).isoformat(),
+                "destination_count": len(locations),
+                "mapped_count": mapped_count,
+                "unmapped_count": len(locations) - mapped_count,
+                "cities": locations,
+                "departments": departments,
+                "warning": None,
+            }
+            _STATE["dropi_catalog_last_error"] = None
+            _STATE["map_catalog_cache"] = {"expires_at": now + 6 * 60 * 60, "data": data}
+            return data
+        except Exception as exc:
+            message = str(exc)
+            if _is_revoked_message(message) or ("token" in message.casefold() and "venc" in message.casefold()):
+                _STATE["dropi_catalog_last_error"] = "La sesión Dropi fue revocada. Vuelve a conectar Dropi para cotizar en vivo."
+            return _map_snapshot_fallback(
+                _STATE["dropi_catalog_last_error"] or "No se pudo actualizar el catálogo de Dropi; se muestra la última copia y no se cotiza con datos guardados."
+            )
+
+
+def _get_dropi_coverage_snapshot() -> dict[str, Any]:
+    now = time.monotonic()
+    cache = _STATE.get("map_coverage_cache")
+    if cache and cache["expires_at"] > now:
+        return cache["data"]
+    db_url = os.getenv("MARKETIA_DB_URL")
+    if not db_url:
+        return {"mode": "unavailable", "rows": [], "as_of": None, "stale": True}
+    conn = None
+    try:
+        import psycopg2
+
+        conn = psycopg2.connect(db_url, connect_timeout=5)
+        conn.set_session(readonly=True, autocommit=True)
+        cur = conn.cursor()
+        cur.execute("SET statement_timeout TO '5s'")
+        cur.execute(
+            "SELECT ciudad_id, ciudad, departamento, transportadora, transportadora_id, contraentrega, "
+            "cubierta, motivo_codigo, precio_min, precio_max, visto_at, updated_at "
+            "FROM dropi_mcp_cobertura WHERE organization_id = 21 ORDER BY ciudad, transportadora"
+        )
+        rows = cur.fetchall()
+        cur.close()
+        parsed = [{
+            "city_id": int(row[0]), "city": row[1] or "", "department": row[2] or "",
+            "carrier": row[3] or "", "carrier_id": row[4], "cash_on_delivery": bool(row[5]),
+            "covered": bool(row[6]), "reason_code": row[7] or "",
+            "price_min": float(row[8]) if row[8] is not None else None,
+            "price_max": float(row[9]) if row[9] is not None else None,
+            "seen_at": row[10].isoformat() if row[10] else None,
+            "updated_at": row[11].isoformat() if row[11] else None,
+        } for row in rows]
+        as_of = max((row["updated_at"] for row in parsed if row["updated_at"]), default=None)
+        as_of_dt = datetime.fromisoformat(as_of) if as_of else None
+        stale = not as_of_dt or (datetime.now(timezone.utc) - as_of_dt.astimezone(timezone.utc)).total_seconds() > 24 * 60 * 60
+        data = {"mode": "snapshot", "rows": parsed, "as_of": as_of, "stale": stale}
+        _STATE["map_coverage_cache"] = {"expires_at": now + 15 * 60, "data": data}
+        return data
+    except Exception:
+        return {"mode": "unavailable", "rows": [], "as_of": None, "stale": True}
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def _is_revoked_message(message: str) -> bool:
+    lowered = message.casefold()
+    return any(marker in lowered for marker in ("revoked", "token has been revoked", "invalid token", "expired token", "token expired", "unauthorized", "401", "sesion mcp no valida"))
+
+
 def _autoload_qilian_token() -> None:
     db_url = os.getenv("MARKETIA_DB_URL")
     enc_key = os.getenv("MARKETIA_ENCRYPTION_KEY")
@@ -322,6 +506,22 @@ class ToolCallIn(BaseModel):
     confirm_write: bool = False
 
 
+class FreightEstimateProductIn(BaseModel):
+    product_id: int
+    product_type: str = "SIMPLE"
+    price: float = Field(gt=0, le=100_000_000)
+    quantity: int = Field(ge=1, le=100)
+
+
+class FreightEstimateIn(BaseModel):
+    dropi_city_id: int = Field(gt=0)
+    products: list[FreightEstimateProductIn] = Field(min_length=1, max_length=15)
+    cash_on_delivery: bool = True
+    zip_code: str = ""
+    neighborhood: str = ""
+    direction: str = ""
+
+
 class CopilotIn(BaseModel):
     prompt: str
 
@@ -334,11 +534,14 @@ class WebhookIn(BaseModel):
 
 @app.get("/api/health")
 async def health() -> dict[str, Any]:
+    connection_error = _STATE.get("dropi_catalog_last_error")
+    revoked = bool(connection_error and "revoc" in connection_error.casefold())
     return {
         "ok": True,
         "service": "dropi-pilot-mcp",
         "mcp_url": DROPI_MCP_URL,
-        "connected": bool(_STATE["access_token"]),
+        "connected": bool(_STATE["access_token"]) and not revoked,
+        "connection_warning": connection_error,
         "read_only_lock": _STATE["read_only_lock"],
     }
 
@@ -400,6 +603,9 @@ async def exchange_code(body: OAuthExchangeIn) -> dict[str, Any]:
     info = await client.initialize()
     _STATE["access_token"] = tok
     _STATE["client"] = client
+    _STATE["dropi_catalog_last_error"] = None
+    _STATE["map_catalog_cache"] = None
+    _STATE["map_history_cache"] = {}
     return {"connected": True, "serverInfo": info.get("serverInfo", {})}
 
 
@@ -412,6 +618,9 @@ async def set_token(body: TokenIn) -> dict[str, Any]:
     info = await client.initialize()
     _STATE["access_token"] = tok
     _STATE["client"] = client
+    _STATE["dropi_catalog_last_error"] = None
+    _STATE["map_catalog_cache"] = None
+    _STATE["map_history_cache"] = {}
     return {"connected": True, "serverInfo": info.get("serverInfo", {})}
 
 
@@ -864,6 +1073,221 @@ async def get_opportunities(demo: bool = True) -> dict[str, Any]:
     }
 
 
+def _aggregate_map_orders(orders: list[dict[str, str]]) -> list[dict[str, Any]]:
+    routes: dict[tuple[str, str], dict[str, Any]] = {}
+    for order in orders:
+        city = (order.get("city") or "").strip()
+        carrier = (order.get("shipping_company") or "").strip()
+        if not city or not carrier:
+            continue
+        key = (_normalize_label(city), _normalize_label(carrier))
+        row = routes.setdefault(key, {
+            "city": city, "city_key": key[0], "carrier": carrier, "carrier_key": key[1],
+            "orders": 0, "delivered": 0, "returned": 0, "in_process": 0,
+            "ticket_sum": 0.0, "freight_sum": 0.0, "freight_count": 0,
+        })
+        row["orders"] += 1
+        row["ticket_sum"] += float(order.get("total", 0) or 0)
+        status = (order.get("status") or "").upper()
+        if status == "ENTREGADO":
+            row["delivered"] += 1
+        elif "DEVOLUC" in status or "DEVUELT" in status:
+            row["returned"] += 1
+        else:
+            row["in_process"] += 1
+        freight = next((order.get(k) for k in ("shipping_amount", "shipping_cost", "freight", "shipping", "shipping_price", "flete") if order.get(k)), None)
+        try:
+            freight_value = float(str(freight).replace(",", "")) if freight is not None else 0.0
+        except ValueError:
+            freight_value = 0.0
+        if freight_value > 0:
+            row["freight_sum"] += freight_value
+            row["freight_count"] += 1
+    result = []
+    for row in routes.values():
+        finished = row["delivered"] + row["returned"]
+        result.append({
+            "city": row["city"], "city_key": row["city_key"],
+            "carrier": row["carrier"], "carrier_key": row["carrier_key"],
+            "orders": row["orders"], "delivered": row["delivered"],
+            "returned": row["returned"], "in_process": row["in_process"],
+            "delivery_rate": round(row["delivered"] / finished * 100, 1) if finished else None,
+            "avg_ticket": round(row["ticket_sum"] / row["orders"]) if row["orders"] else None,
+            "avg_freight": round(row["freight_sum"] / row["freight_count"]) if row["freight_count"] else None,
+            "freight_orders": row["freight_count"],
+        })
+    return sorted(result, key=lambda row: (row["orders"], row["city"], row["carrier"]), reverse=True)
+
+
+@app.get("/api/map/geometry/{layer}")
+async def get_map_geometry(layer: str):
+    files = {
+        "municipalities": "colombia-municipios-lite.geojson",
+        "departments": "colombia-departamentos-lite.geojson",
+    }
+    file_name = files.get(layer)
+    if not file_name:
+        raise HTTPException(404, "Capa geográfica no encontrada.")
+    path = _STATIC_GEO_DIR / file_name
+    if not path.is_file():
+        raise HTTPException(503, "La capa geográfica oficial aún no está disponible.")
+    return FileResponse(path, media_type="application/json", headers={"Cache-Control": "public, max-age=86400"})
+
+
+@app.get("/api/map/catalog")
+async def get_map_catalog(demo: bool = True) -> dict[str, Any]:
+    if demo:
+        catalog = _map_snapshot_fallback(
+            "Modo Demo: catálogo Dropi guardado como referencia; activa Cuenta Real para actualizar cobertura y cotizar en vivo."
+        )
+    else:
+        catalog = await _get_dropi_map_catalog()
+    coverage = await asyncio.to_thread(_get_dropi_coverage_snapshot)
+    return {
+        **catalog,
+        "coverage": coverage["rows"],
+        "coverage_mode": coverage["mode"],
+        "coverage_as_of": coverage["as_of"],
+        "coverage_stale": coverage["stale"],
+    }
+
+
+@app.get("/api/map/history")
+async def get_map_history(demo: bool = True, days: int = 30) -> dict[str, Any]:
+    if days not in (7, 30, 90, 180):
+        raise HTTPException(422, "Elige 7, 30, 90 o 180 días para el histórico.")
+    client: DropiMcpClient = _STATE["client"]
+    if demo:
+        return {"mode": "snapshot", "days": days, "orders_scanned": 0, "capped": False, "routes": [], "warning": "Activa Cuenta Real para cargar el histórico de pedidos."}
+    if not client.access_token:
+        return {"mode": "unavailable", "days": days, "orders_scanned": 0, "capped": False, "routes": [], "warning": "Conecta Dropi para consultar entregas y devoluciones."}
+
+    now = time.monotonic()
+    cached = _STATE["map_history_cache"].get(days)
+    if cached and cached["expires_at"] > now:
+        return cached["data"]
+    until_d = date.today()
+    from_d = until_d - timedelta(days=days - 1)
+    orders: list[dict[str, str]] = []
+    start = 0
+    try:
+        while start < 500:
+            res = await client.call_tool("list_orders", {
+                "from": from_d.isoformat(), "until": until_d.isoformat(), "start": start, "result_number": 100,
+            })
+            if res.get("result", {}).get("isError"):
+                message = res.get("raw", "")
+                if _is_revoked_message(message):
+                    _STATE["dropi_catalog_last_error"] = "La sesión Dropi fue revocada. Vuelve a conectar Dropi para consultar datos en vivo."
+                return {"mode": "error", "days": days, "orders_scanned": len(orders), "capped": False, "routes": [], "warning": "Dropi no permitió cargar el histórico de pedidos."}
+            batch = parse_toon_items(res.get("raw", ""))
+            orders.extend(batch[:max(0, 500 - len(orders))])
+            if len(batch) < 100:
+                break
+            start += len(batch)
+    except Exception as exc:
+        if _is_revoked_message(str(exc)):
+            _STATE["dropi_catalog_last_error"] = "La sesión Dropi fue revocada. Vuelve a conectar Dropi para consultar datos en vivo."
+        return {"mode": "error", "days": days, "orders_scanned": len(orders), "capped": False, "routes": [], "warning": "No se pudo cargar el histórico de pedidos desde Dropi."}
+    data = {
+        "mode": "live", "days": days, "orders_scanned": len(orders),
+        "capped": len(orders) >= 500, "as_of": datetime.now(timezone.utc).isoformat(),
+        "routes": _aggregate_map_orders(orders),
+        "warning": "Se alcanzó el límite de 500 pedidos; el histórico puede estar incompleto." if len(orders) >= 500 else None,
+    }
+    _STATE["map_history_cache"][days] = {"expires_at": now + 15 * 60, "data": data}
+    return data
+
+
+@app.post("/api/freight/estimate")
+async def estimate_map_freight(body: FreightEstimateIn) -> dict[str, Any]:
+    client: DropiMcpClient = _STATE["client"]
+    if not client.access_token:
+        raise HTTPException(401, "Conecta Dropi antes de cotizar.")
+    catalog = await _get_dropi_map_catalog()
+    if catalog.get("mode") != "live":
+        raise HTTPException(503, catalog.get("warning") or "El catálogo live de Dropi no está disponible.")
+    city = next((row for row in catalog["cities"] if int(row["dropi_city_id"]) == body.dropi_city_id), None)
+    if not city:
+        raise HTTPException(404, "El destino no aparece en el catálogo actual de Dropi.")
+
+    args: dict[str, Any] = {
+        "cash_on_delivery": body.cash_on_delivery,
+        "destination_city": {
+            "id": body.dropi_city_id,
+            "dane_code": city.get("cod_dane") or "",
+            "zip_code": body.zip_code or city.get("zip_code") or "",
+        },
+        "products": [{
+            "id": product.product_id,
+            "type": product.product_type,
+            "price": product.price,
+            "quantity": product.quantity,
+        } for product in body.products],
+    }
+    for field in ("zip_code", "neighborhood", "direction"):
+        value = getattr(body, field).strip()
+        if value:
+            args[field] = value
+    account_key = hashlib.sha256((client.access_token or "").encode()).hexdigest()
+    cache_key = hashlib.sha256((account_key + json.dumps(args, sort_keys=True, separators=(",", ":"))).encode()).hexdigest()
+    now = time.monotonic()
+    cached = _STATE["freight_estimate_cache"].get(cache_key)
+    if cached and cached["expires_at"] > now:
+        return {**cached["data"], "cached": True}
+    try:
+        quote = await client.call_tool("quote_shipping", args)
+    except Exception as exc:
+        if _is_revoked_message(str(exc)):
+            _STATE["dropi_catalog_last_error"] = "La sesión Dropi fue revocada. Vuelve a conectar Dropi para cotizar en vivo."
+        raise HTTPException(502, _STATE["dropi_catalog_last_error"] or "Dropi no pudo calcular la tarifa.") from exc
+    if quote.get("result", {}).get("isError"):
+        message = quote.get("raw", "")
+        if _is_revoked_message(message):
+            _STATE["dropi_catalog_last_error"] = "La sesión Dropi fue revocada. Vuelve a conectar Dropi para cotizar en vivo."
+            _STATE["map_catalog_cache"] = None
+            raise HTTPException(503, _STATE["dropi_catalog_last_error"])
+        return {
+            "mode": "error", "city": city, "carriers": [],
+            "warning": message or "Dropi rechazó la cotización para los datos seleccionados.", "cached": False,
+        }
+
+    carriers = []
+    for option in parse_toon_items(quote.get("raw", "")):
+        raw_cost = next((option.get(k) for k in ("shipping_cost", "price", "cost", "flete", "shipping_price") if option.get(k) not in (None, "", "null")), None)
+        raw_insurance = option.get("insurance")
+        try:
+            shipping_cost = float(str(raw_cost).replace(",", "")) if raw_cost is not None else None
+        except ValueError:
+            shipping_cost = None
+        try:
+            insurance = float(str(raw_insurance).replace(",", "")) if raw_insurance not in (None, "", "null", "None") else None
+        except ValueError:
+            insurance = None
+        error = option.get("error")
+        available = shipping_cost is not None and shipping_cost > 0 and error in (None, "", "null", "None")
+        carriers.append({
+            "carrier": option.get("carrier") or option.get("transportadora") or option.get("distribution_company") or "",
+            "service": option.get("service", ""),
+            "shipping_cost": shipping_cost,
+            "insurance": insurance,
+            "total_estimated": round(shipping_cost + insurance, 2) if shipping_cost is not None and insurance is not None else shipping_cost,
+            "trajectory": option.get("trajectory", ""),
+            "available": available,
+            "reason": None if available else (error if error not in (None, "", "null", "None") else "Dropi no devolvió una tarifa para esta transportadora."),
+        })
+    carriers.sort(key=lambda row: (not row["available"], row["shipping_cost"] if row["shipping_cost"] is not None else float("inf")))
+    data = {
+        "mode": "live", "city": city, "products": [product.model_dump() for product in body.products],
+        "cash_on_delivery": body.cash_on_delivery, "carriers": carriers,
+        "as_of": datetime.now(timezone.utc).isoformat(),
+        "warning": "Tarifa live de Dropi; seguro se muestra por separado cuando Dropi lo devuelve." if any(row["available"] for row in carriers) else "Dropi no devolvió tarifas disponibles para estos parámetros.",
+        "cached": False,
+    }
+    _STATE["freight_estimate_cache"][cache_key] = {"expires_at": now + 15 * 60, "data": data}
+    return data
+
+
 @app.get("/api/products/search")
 async def search_dropi_products(
     q: str = "",
@@ -906,6 +1330,7 @@ async def search_dropi_products(
             st = "CRITICAL" if stk <= 8 else ("LOW_STOCK" if stk <= 20 else "OK")
             items.append({
                 "id": p.get("id", ""),
+                "type": p.get("type", "SIMPLE"),
                 "sku": p.get("sku", ""),
                 "name": p.get("name", "Producto"),
                 "stock": stk,
