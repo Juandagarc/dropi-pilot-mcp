@@ -62,6 +62,39 @@ type FreightEstimate = {
   warning?: string;
   as_of?: string;
   cached?: boolean;
+  source?: 'live' | 'cod_scan';
+  scenario_product_name?: string;
+};
+type CodScanCarrier = {
+  carrier: string;
+  available: boolean;
+  shipping_cost: number | null;
+  insurance: number | null;
+  total_estimated: number | null;
+  reason?: string | null;
+};
+type CodScanResult = {
+  city: City;
+  status: 'cod_confirmed' | 'no_cod' | 'unknown';
+  carriers: CodScanCarrier[];
+  as_of?: string | null;
+  warning?: string | null;
+};
+type CodScan = {
+  captured_at: string;
+  expected_destinations: number;
+  completed_destinations: number;
+  status_counts: { cod_confirmed: number; no_cod: number; unknown: number };
+  scenario: {
+    product_id: number;
+    product_type: string;
+    product_name?: string;
+    unit_price_cop: number;
+    quantity: number;
+    cash_on_delivery: boolean;
+    basis_note?: string;
+  };
+  results: CodScanResult[];
 };
 type Catalog = {
   mode: string;
@@ -77,6 +110,7 @@ type Catalog = {
   coverage_mode: string;
   coverage_as_of: string | null;
   coverage_stale: boolean;
+  cod_scan?: CodScan | null;
 };
 
 const styleUrl = 'https://tiles.openfreemap.org/styles/liberty';
@@ -148,31 +182,79 @@ export default function MapExplorer({ demo }: { demo: boolean }) {
     for (const row of catalog?.coverage || []) result.set(row.city_id, [...(result.get(row.city_id) || []), row]);
     return result;
   }, [catalog]);
+  const codScan = !demo ? catalog?.cod_scan || null : null;
+  const codScanByCity = useMemo(() => new Map((codScan?.results || []).map((row) => [row.city.dropi_city_id, row])), [codScan]);
   const selectedCoverage = selectedCityId == null ? [] : coverageByCity.get(selectedCityId) || [];
   const selectedCoveredCarriers = useMemo(() => selectedCoverage.filter((row) => row.covered)
     .sort((a, b) => Number(b.cash_on_delivery) - Number(a.cash_on_delivery) || (a.price_min ?? Number.POSITIVE_INFINITY) - (b.price_min ?? Number.POSITIVE_INFINITY)), [selectedCoverage]);
   const cheapestCoveredCarrier = selectedCoveredCarriers.find((row) => row.cash_on_delivery && row.price_min != null) || null;
-  const liveEstimateForSelectedCity = estimate && estimate.city.dropi_city_id === selectedCityId ? estimate : null;
+  const manualEstimateForSelectedCity = estimate && estimate.city.dropi_city_id === selectedCityId ? estimate : null;
+  const selectedCodScan = selectedCityId == null ? null : codScanByCity.get(selectedCityId) || null;
+  const scannedEstimateForSelectedCity = useMemo<FreightEstimate | null>(() => {
+    if (!selectedCity || !selectedCodScan || selectedCodScan.status === 'unknown' || !codScan) return null;
+    const scenario = codScan.scenario;
+    return {
+      city: selectedCity,
+      products: [{ product_id: scenario.product_id, product_type: scenario.product_type, price: scenario.unit_price_cop, quantity: scenario.quantity }],
+      carriers: selectedCodScan.carriers.map((row) => ({
+        carrier: row.carrier,
+        service: 'normal',
+        shipping_cost: row.shipping_cost,
+        insurance: row.insurance,
+        total_estimated: row.total_estimated,
+        trajectory: '',
+        available: row.available,
+        reason: row.reason || null,
+      })),
+      cash_on_delivery: true,
+      warning: selectedCodScan.warning || 'Cotización COD capturada por Dropi para la referencia indicada.',
+      as_of: selectedCodScan.as_of || codScan.captured_at,
+      cached: true,
+      source: 'cod_scan',
+      scenario_product_name: scenario.product_name || 'producto de referencia',
+    };
+  }, [codScan, selectedCity, selectedCodScan]);
+  const liveEstimateForSelectedCity = manualEstimateForSelectedCity || scannedEstimateForSelectedCity;
   const cheapestLiveCarrier = liveEstimateForSelectedCity?.carriers
     .filter((row) => row.available && row.shipping_cost != null)
     .sort((a, b) => (a.total_estimated ?? a.shipping_cost ?? Number.POSITIVE_INFINITY) - (b.total_estimated ?? b.shipping_cost ?? Number.POSITIVE_INFINITY))[0] || null;
   const destinationsWithoutConfirmedCoverage = useMemo(() => {
     const hasConfirmedCarrier = new Set((catalog?.coverage || []).filter((row) => row.covered).map((row) => row.city_id));
+    for (const row of codScan?.results || []) {
+      if (row.status === 'cod_confirmed') hasConfirmedCarrier.add(row.city.dropi_city_id);
+      else hasConfirmedCarrier.delete(row.city.dropi_city_id);
+    }
     if (liveEstimateForSelectedCity?.carriers.some((row) => row.available)) hasConfirmedCarrier.add(liveEstimateForSelectedCity.city.dropi_city_id);
-    return cities.filter((city) => !hasConfirmedCarrier.has(city.dropi_city_id));
-  }, [catalog, cities, liveEstimateForSelectedCity]);
+    return cities.filter((city) => !hasConfirmedCarrier.has(city.dropi_city_id)
+      || (codScanByCity.get(city.dropi_city_id)?.status === 'unknown'));
+  }, [catalog, cities, liveEstimateForSelectedCity, codScan, codScanByCity]);
   const destinationsWithExplicitNoCoverage = useMemo(() => {
+    if (codScan) return cities.filter((city) => codScanByCity.get(city.dropi_city_id)?.status === 'no_cod');
     const hasCoverageSnapshot = new Set((catalog?.coverage || []).map((row) => row.city_id));
     const hasConfirmedCarrier = new Set((catalog?.coverage || []).filter((row) => row.covered).map((row) => row.city_id));
     return destinationsWithoutConfirmedCoverage.filter((city) => hasCoverageSnapshot.has(city.dropi_city_id) && !hasConfirmedCarrier.has(city.dropi_city_id));
-  }, [catalog, destinationsWithoutConfirmedCoverage]);
+  }, [catalog, cities, codScan, codScanByCity, destinationsWithoutConfirmedCoverage]);
   const destinationsWithUnknownCoverage = useMemo(() => {
+    if (codScan) return cities.filter((city) => !codScanByCity.has(city.dropi_city_id) || codScanByCity.get(city.dropi_city_id)?.status === 'unknown');
     const hasCoverageSnapshot = new Set((catalog?.coverage || []).map((row) => row.city_id));
     return destinationsWithoutConfirmedCoverage.filter((city) => !hasCoverageSnapshot.has(city.dropi_city_id));
-  }, [catalog, destinationsWithoutConfirmedCoverage]);
+  }, [catalog, cities, codScan, codScanByCity, destinationsWithoutConfirmedCoverage]);
   const codDestinationOptions = useMemo(() => {
     const byCity = new Map<number, { city: City; carriers: string[]; price: number | null; live: boolean }>();
     for (const city of cities) {
+      const scanRow = codScanByCity.get(city.dropi_city_id);
+      if (scanRow) {
+        if (scanRow.status !== 'cod_confirmed') continue;
+        const liveRows = scanRow.carriers.filter((row) => row.available && row.carrier);
+        const prices = liveRows.map((row) => row.total_estimated ?? row.shipping_cost).filter((value): value is number => value != null);
+        byCity.set(city.dropi_city_id, {
+          city,
+          carriers: [...new Set(liveRows.map((row) => row.carrier))].sort(),
+          price: prices.length ? Math.min(...prices) : null,
+          live: true,
+        });
+        continue;
+      }
       const codRows = (coverageByCity.get(city.dropi_city_id) || []).filter((row) => row.covered && row.cash_on_delivery);
       if (!codRows.length) continue;
       const prices = codRows.map((row) => row.price_min).filter((value): value is number => value != null);
@@ -197,7 +279,7 @@ export default function MapExplorer({ demo }: { demo: boolean }) {
       }
     }
     return [...byCity.values()].sort((a, b) => a.city.name.localeCompare(b.city.name, 'es'));
-  }, [cities, coverageByCity, liveEstimateForSelectedCity, selectedCity]);
+  }, [cities, codScan, codScanByCity, coverageByCity, liveEstimateForSelectedCity, selectedCity]);
   const selectedRoutes = useMemo(() => {
     if (!selectedCity || history?.days !== days) return [];
     const target = normalize(selectedCity.name);
@@ -386,10 +468,25 @@ export default function MapExplorer({ demo }: { demo: boolean }) {
       const coverageRows = destinations.flatMap((city) => coverageByCity.get(city.dropi_city_id) || []);
       const coveredRows = coverageRows.filter((row) => row.covered);
       const codRows = coveredRows.filter((row) => row.cash_on_delivery);
+      const scannedRows = destinations.map((city) => codScanByCity.get(city.dropi_city_id)).filter((row): row is CodScanResult => Boolean(row));
       const liveCodQuote = liveEstimateForSelectedCity?.cash_on_delivery && destinations.some((city) => city.dropi_city_id === liveEstimateForSelectedCity.city.dropi_city_id)
         ? liveEstimateForSelectedCity : null;
       const liveCodCarriers = (liveCodQuote?.carriers || []).filter((row) => row.available);
-      const codCarrierNames = new Set(codRows.map((row) => normalize(row.carrier)));
+      const codCarrierNames = new Set<string>();
+      if (codScan) {
+        for (const city of destinations) {
+          const scanned = codScanByCity.get(city.dropi_city_id);
+          if (scanned?.status === 'cod_confirmed') {
+            for (const row of scanned.carriers.filter((carrier) => carrier.available)) codCarrierNames.add(normalize(row.carrier));
+          } else if (!scanned) {
+            for (const row of (coverageByCity.get(city.dropi_city_id) || []).filter((entry) => entry.covered && entry.cash_on_delivery)) {
+              codCarrierNames.add(normalize(row.carrier));
+            }
+          }
+        }
+      } else {
+        for (const row of codRows) codCarrierNames.add(normalize(row.carrier));
+      }
       for (const row of liveCodCarriers) if (!codCarrierNames.has(normalize(row.carrier))) codCarrierNames.add(normalize(row.carrier));
       const municipalityRoutes = destinations.map((city) => routesByName.get(normalize(city.name))).filter((row): row is Route => Boolean(row));
       const delivered = municipalityRoutes.reduce((sum, row) => sum + row.delivered, 0);
@@ -402,7 +499,9 @@ export default function MapExplorer({ demo }: { demo: boolean }) {
           ...props,
           dropi_destinations: destinations.length,
           coverage_known: coverageRows.length > 0,
-          cod_known: coverageRows.length > 0 || Boolean(liveCodQuote),
+          cod_known: codScan
+            ? scannedRows.some((row) => row.status !== 'unknown') || destinations.some((city) => !codScanByCity.has(city.dropi_city_id) && coverageByCity.has(city.dropi_city_id))
+            : coverageRows.length > 0 || Boolean(liveCodQuote),
           covered_carriers: coveredRows.length,
           cod_carriers: codCarrierNames.size,
           covered_count: coveredRows.filter((row) => row.price_min != null).length,
@@ -416,7 +515,7 @@ export default function MapExplorer({ demo }: { demo: boolean }) {
       };
     });
     source.setData({ ...collection, features });
-  }, [catalog, history, days, cities, coverageByCity, liveEstimateForSelectedCity, mapReady]);
+  }, [catalog, codScan, codScanByCity, history, days, cities, coverageByCity, liveEstimateForSelectedCity, mapReady]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -532,19 +631,20 @@ export default function MapExplorer({ demo }: { demo: boolean }) {
           <label className="map-field">Buscar destino<input value={citySearch} onChange={(event) => setCitySearch(event.target.value)} placeholder="Municipio o localidad" /></label>
           <label className="map-field">Departamento<select value={departmentFilter} onChange={(event) => setDepartmentFilter(event.target.value)}><option value="">Todos los departamentos</option>{departments.map((department) => <option key={department} value={department}>{department}</option>)}</select></label>
           <label className="map-field">Localidad del catálogo<select value={selectedCityId ?? ''} onChange={(event) => chooseCity(Number(event.target.value))}><option value="">Selecciona un destino</option>{filteredCities.map((city) => <option key={city.dropi_city_id} value={city.dropi_city_id}>{city.name} · {city.department || 'Departamento sin dato'}</option>)}</select></label>
-          <label className="map-field map-field--no-coverage">Lugares sin cobertura confirmada<select value={destinationsWithoutConfirmedCoverage.some((city) => city.dropi_city_id === selectedCityId) ? selectedCityId ?? '' : ''} onChange={(event) => { if (event.target.value) chooseCity(Number(event.target.value)); }}><option value="">Selecciona un lugar</option><optgroup label={`Sin cobertura en el snapshot (${destinationsWithExplicitNoCoverage.length})`}>{destinationsWithExplicitNoCoverage.map((city) => <option key={city.dropi_city_id} value={city.dropi_city_id}>{city.name} · {city.department || 'Departamento sin dato'}</option>)}</optgroup><optgroup label={`Sin registro de cobertura · estado desconocido (${destinationsWithUnknownCoverage.length})`}>{destinationsWithUnknownCoverage.map((city) => <option key={city.dropi_city_id} value={city.dropi_city_id}>{city.name} · {city.department || 'Departamento sin dato'}</option>)}</optgroup></select><small>“Sin registro” significa que el snapshot no confirma cobertura ni ausencia de servicio.</small></label>
-          <label className="map-field map-field--cod">Lugares con contraentrega<select value={codDestinationOptions.some((row) => row.city.dropi_city_id === selectedCityId) ? selectedCityId ?? '' : ''} onChange={(event) => { if (event.target.value) chooseCity(Number(event.target.value)); }}><option value="">Selecciona una localidad confirmada</option>{codDestinationOptions.map((row) => <option key={row.city.dropi_city_id} value={row.city.dropi_city_id}>{row.city.name} · {row.city.department || 'Departamento'} — {row.carriers.join(', ')} · desde {money(row.price)}</option>)}</select><small>{codDestinationOptions.length} localidades con COD confirmado; la tarifa guardada es referencial{liveEstimateForSelectedCity?.cash_on_delivery ? ' y se actualizó con la cotización actual' : ''}.</small></label>
+          <label className="map-field map-field--no-coverage">Lugares sin cobertura confirmada<select value={destinationsWithoutConfirmedCoverage.some((city) => city.dropi_city_id === selectedCityId) ? selectedCityId ?? '' : ''} onChange={(event) => { if (event.target.value) chooseCity(Number(event.target.value)); }}><option value="">Selecciona un lugar</option><optgroup label={`${codScan ? 'Sin COD para la referencia' : 'Sin cobertura en el snapshot'} (${destinationsWithExplicitNoCoverage.length})`}>{destinationsWithExplicitNoCoverage.map((city) => <option key={city.dropi_city_id} value={city.dropi_city_id}>{city.name} · {city.department || 'Departamento sin dato'}</option>)}</optgroup><optgroup label={`Sin respuesta live · estado desconocido (${destinationsWithUnknownCoverage.length})`}>{destinationsWithUnknownCoverage.map((city) => <option key={city.dropi_city_id} value={city.dropi_city_id}>{city.name} · {city.department || 'Departamento sin dato'}</option>)}</optgroup></select><small>{codScan ? 'Dropi no cotizó una transportadora COD para la referencia, o la consulta no respondió.' : '“Sin registro” significa que el snapshot no confirma cobertura ni ausencia de servicio.'}</small></label>
+          <label className="map-field map-field--cod">Lugares con contraentrega<select value={codDestinationOptions.some((row) => row.city.dropi_city_id === selectedCityId) ? selectedCityId ?? '' : ''} onChange={(event) => { if (event.target.value) chooseCity(Number(event.target.value)); }}><option value="">Selecciona una localidad confirmada</option>{codDestinationOptions.map((row) => <option key={row.city.dropi_city_id} value={row.city.dropi_city_id}>{row.city.name} · {row.city.department || 'Departamento'} — {row.carriers.join(', ')} · desde {money(row.price)}</option>)}</select><small>{codScan ? `${codDestinationOptions.length} localidades cotizadas con COD para ${codScan.scenario.product_name || 'el producto de referencia'} · ${money(codScan.scenario.unit_price_cop)} x ${codScan.scenario.quantity} · corte ${dateTime(codScan.captured_at)}.` : `${codDestinationOptions.length} localidades con COD confirmado; la tarifa guardada es referencial${liveEstimateForSelectedCity?.cash_on_delivery ? ' y se actualizó con la cotización actual' : ''}.`}</small></label>
           {selectedCity && <div className="map-selected-destination"><strong>{selectedCity.name}</strong><span>{selectedCity.department} · municipio DANE {selectedCity.municipality_code || 'sin cruce'}</span>{destinationCities.length > 1 && <small>{destinationCities.length} localidades Dropi en este municipio</small>}</div>}
 
           <div className="map-section-title"><strong>Capas del mapa</strong><span>Colores por municipio</span></div>
           <div className="map-metrics" role="group" aria-label="Variable del mapa">
             {([['coverage', 'Cobertura'], ['cod', 'Contraentrega'], ['orders', 'Pedidos'], ['delivery', 'Entrega'], ['freight', 'Flete histórico']] as const).map(([value, label]) => <button key={value} type="button" className={metric === value ? 'is-selected' : ''} onClick={() => setMetric(value)}>{label}</button>)}
           </div>
-          <div className="freight-map__legend"><span className={`legend-swatch legend-${metric}`} /><span>{metric === 'coverage' ? 'Naranja = cobertura confirmada; gris = sin datos; salmón = sin transportadora confirmada' : metric === 'cod' ? 'Verde = transportadoras con contraentrega confirmada; gris = sin datos' : metric === 'orders' ? 'Más pedidos en el periodo' : metric === 'delivery' ? 'Mayor tasa histórica de entrega' : 'Mayor flete real registrado en pedidos'}</span></div>
+          <div className="freight-map__legend"><span className={`legend-swatch legend-${metric}`} /><span>{metric === 'coverage' ? 'Naranja = cobertura confirmada; gris = sin datos; salmón = sin transportadora confirmada' : metric === 'cod' ? codScan ? 'Verde = COD cotizado; salmón = sin COD para la referencia; gris = sin respuesta' : 'Verde = transportadoras con contraentrega confirmada; gris = sin datos' : metric === 'orders' ? 'Más pedidos en el periodo' : metric === 'delivery' ? 'Mayor tasa histórica de entrega' : 'Mayor flete real registrado en pedidos'}</span></div>
 
           <div className="map-section-title"><strong>Histórico operativo</strong><select aria-label="Periodo del histórico" value={days} onChange={(event) => setDays(Number(event.target.value))}>{[7, 30, 90, 180].map((value) => <option key={value} value={value}>{value} días</option>)}</select></div>
           {history?.days === days && (history.mode === 'live' || history.mode === 'partial') && <div className="map-history-summary">{historyLoading ? 'Actualizando… ' : ''}{history.orders_scanned.toLocaleString('es-CO')} pedidos Dropi analizados en {days} días{history.as_of ? ` · corte ${dateTime(history.as_of)}` : ''}{history.mode === 'partial' ? ' · parcial' : ''}</div>}
           {selectedRoutes.length ? <div className="map-route-list">{selectedRoutes.slice(0, 4).map((route) => <div className="map-route" key={`${route.city}-${route.carrier}`}><div><strong>{route.carrier}</strong><span>{route.orders} pedidos · {route.delivered} entregados · {route.returned} devueltos</span></div><b>{route.delivery_rate == null ? '—' : `${route.delivery_rate}%`}<small>entrega</small></b><div className="map-route__money"><span>Ticket {money(route.avg_ticket)}</span><span>Flete pedido {route.avg_freight == null ? 'sin campo real' : money(route.avg_freight)}</span></div></div>)}</div> : <p className="map-empty-note">{historyLoading ? `Cargando pedidos de los últimos ${days} días desde Dropi…` : history?.mode === 'live' ? `No hay pedidos históricos para ${selectedCity?.name || 'este destino'} en los últimos ${days} días.` : history?.mode === 'partial' ? 'Dropi solo devolvió parte del periodo; revisa el aviso antes de comparar estas cifras.' : history?.warning || 'Conecta Dropi para consultar entregas y devoluciones reales.'}</p>}
+          {codScan && <div className="map-scan-summary"><strong>Contraentrega confirmada: {codScan.status_counts.cod_confirmed.toLocaleString('es-CO')} / {codScan.expected_destinations.toLocaleString('es-CO')} localidades</strong><span>{codScan.status_counts.no_cod.toLocaleString('es-CO')} sin COD · {codScan.status_counts.unknown.toLocaleString('es-CO')} sin respuesta · cotizado {dateTime(codScan.captured_at)}</span><small>Referencia: {codScan.scenario.product_name || 'producto Dropi'} · {codScan.scenario.quantity} unidad · valor {money(codScan.scenario.unit_price_cop)} · contraentrega. {codScan.scenario.basis_note || 'El flete puede variar por dirección y producto.'}</small></div>}
           <div className="map-data-note">Colombia se muestra recortada al límite nacional. Cobertura {catalog?.coverage_mode === 'snapshot' ? `${catalog.coverage_stale ? 'guardada (puede estar desactualizada), ' : 'registrada '}al ${dateTime(catalog.coverage_as_of)}` : 'no disponible'}. Histórico {history?.mode === 'live' && history.days === days ? `cargado para ${days} días${history.capped ? ' (límite alcanzado)' : ''}` : 'basado en los pedidos reales del rango seleccionado'}.</div>
         </aside>
 
@@ -558,7 +658,7 @@ export default function MapExplorer({ demo }: { demo: boolean }) {
       </div>
 
       <section className="freight-map__comparison" aria-label="Comparativo de fletes por transportadora">
-        <div className="freight-map__comparison-head"><div><span className="freight-map__eyebrow">COMPARATIVO DESTACADO · {selectedCity?.department || 'COLOMBIA'}</span><h3>Transportadoras para {selectedCity?.name || 'el destino seleccionado'}</h3><p>{liveEstimateForSelectedCity ? `Cotización live de Dropi · ${liveEstimateForSelectedCity.products.length} producto(s) · ${liveEstimateForSelectedCity.cash_on_delivery ? 'contraentrega · ' : 'pago anticipado · '}${dateTime(liveEstimateForSelectedCity.as_of)}` : selectedCoverage.length ? `Tarifas de cobertura guardadas ${catalog?.coverage_stale ? '(pueden estar desactualizadas)' : ''} · corte ${dateTime(catalog?.coverage_as_of)}` : 'Sin tarifas guardadas para este destino. La cotización live requiere producto, valor, cantidad y modalidad de pago.'}</p></div>{liveEstimateForSelectedCity && cheapestLiveCarrier ? <div className="freight-map__best-price"><small>MENOR FLETE COTIZADO</small><strong>{money(cheapestLiveCarrier.total_estimated ?? cheapestLiveCarrier.shipping_cost)}</strong><span>{cheapestLiveCarrier.carrier}</span></div> : cheapestCoveredCarrier && <div className="freight-map__best-price"><small>MENOR FLETE COD GUARDADO</small><strong>{money(cheapestCoveredCarrier.price_min)}</strong><span>{cheapestCoveredCarrier.carrier}</span></div>}</div>
+        <div className="freight-map__comparison-head"><div><span className="freight-map__eyebrow">COMPARATIVO DESTACADO · {selectedCity?.department || 'COLOMBIA'}</span><h3>Transportadoras para {selectedCity?.name || 'el destino seleccionado'}</h3><p>{liveEstimateForSelectedCity?.source === 'cod_scan' && codScan ? `Cotización COD capturada en Dropi · ${codScan.scenario.product_name || 'producto de referencia'} · ${codScan.scenario.quantity} unidad · ${money(codScan.scenario.unit_price_cop)} · ${dateTime(liveEstimateForSelectedCity.as_of)}` : liveEstimateForSelectedCity ? `Cotización live de Dropi · ${liveEstimateForSelectedCity.products.length} producto(s) · ${liveEstimateForSelectedCity.cash_on_delivery ? 'contraentrega · ' : 'pago anticipado · '}${dateTime(liveEstimateForSelectedCity.as_of)}` : selectedCoverage.length ? `Tarifas de cobertura guardadas ${catalog?.coverage_stale ? '(pueden estar desactualizadas)' : ''} · corte ${dateTime(catalog?.coverage_as_of)}` : 'Sin tarifas guardadas para este destino. La cotización live requiere producto, valor, cantidad y modalidad de pago.'}</p></div>{liveEstimateForSelectedCity && cheapestLiveCarrier ? <div className="freight-map__best-price"><small>{liveEstimateForSelectedCity.source === 'cod_scan' ? 'MENOR FLETE DE REFERENCIA' : 'MENOR FLETE COTIZADO'}</small><strong>{money(cheapestLiveCarrier.total_estimated ?? cheapestLiveCarrier.shipping_cost)}</strong><span>{cheapestLiveCarrier.carrier}</span></div> : cheapestCoveredCarrier && <div className="freight-map__best-price"><small>MENOR FLETE COD GUARDADO</small><strong>{money(cheapestCoveredCarrier.price_min)}</strong><span>{cheapestCoveredCarrier.carrier}</span></div>}</div>
         {liveEstimateForSelectedCity ? <div className="freight-map__comparison-table" role="table" aria-label={`Cotización en vivo para ${selectedCity?.name || 'el destino'}`}>
           <div className="freight-map__comparison-row is-header" role="row"><span role="columnheader">Transportadora</span><span role="columnheader">Resultado para este envío</span><span role="columnheader">Flete cotizado</span></div>
           {liveEstimateForSelectedCity.carriers.map((row, index) => <div className={`freight-map__comparison-row${index === 0 && row.available ? ' is-cheapest' : ''}`} role="row" key={`${row.carrier}-${row.service}-${index}`}><strong role="cell">{row.carrier || 'Transportadora'}</strong><span role="cell" className={row.available ? 'freight-map__covered-badge' : 'freight-map__unavailable-badge'}>{row.available ? `Disponible · ${liveEstimateForSelectedCity.cash_on_delivery ? 'COD' : 'sin COD'}` : row.reason || 'No disponible para este envío'}</span><b role="cell">{row.available ? money(row.total_estimated ?? row.shipping_cost) : '—'}</b></div>)}
@@ -566,7 +666,7 @@ export default function MapExplorer({ demo }: { demo: boolean }) {
           <div className="freight-map__comparison-row is-header" role="row"><span role="columnheader">Transportadora</span><span role="columnheader">Cobertura COD</span><span role="columnheader">Flete guardado</span></div>
           {selectedCoveredCarriers.map((row, index) => <div className={`freight-map__comparison-row${index === 0 && row.cash_on_delivery && row.price_min != null ? ' is-cheapest' : ''}`} role="row" key={`${row.city_id}-${row.carrier}-${index}`}><strong role="cell">{row.carrier}</strong><span role="cell" className={row.cash_on_delivery ? 'freight-map__covered-badge' : 'freight-map__unavailable-badge'}>{row.cash_on_delivery ? 'Sí · cubre esta zona' : 'No registrada'}</span><b role="cell">{row.price_min != null && row.price_max != null && row.price_max !== row.price_min ? `${money(row.price_min)}–${money(row.price_max)}` : row.price_min != null ? money(row.price_min) : 'Sin tarifa guardada'}</b></div>)}
         </div> : <div className="freight-map__comparison-empty">{selectedCoverage.length ? 'El snapshot no confirma una transportadora con cobertura para esta localidad.' : catalog?.quote_enabled && !demo ? 'Busca y agrega un producto abajo para consultar transportadoras, contraentrega y flete en vivo.' : 'No hay datos registrados para confirmar qué transportadoras cubren esta localidad.'}</div>}
-        <p className="freight-map__comparison-note">La cobertura contraentrega se marca solo cuando Dropi la confirma. El flete guardado es referencial; la tarifa final depende del producto, valor, cantidad y dirección. Para el precio de este envío, usa <strong>Consultar tarifas en Dropi</strong>.</p>
+        <p className="freight-map__comparison-note">{liveEstimateForSelectedCity?.source === 'cod_scan' ? 'La cobertura y los precios corresponden a cotizaciones live de Dropi para el producto y valor de referencia indicados. El flete final puede variar por producto, cantidad, dirección o cambios de tarifa.' : 'La cobertura contraentrega se marca solo cuando Dropi la confirma. El flete guardado es referencial; la tarifa final depende del producto, valor, cantidad y dirección. Para el precio de este envío, usa Consultar tarifas en Dropi.'}</p>
       </section>
 
       <div className="freight-map__estimate">

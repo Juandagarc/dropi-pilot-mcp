@@ -9,6 +9,7 @@ import os
 import re
 import time
 import unicodedata
+from functools import lru_cache
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -302,6 +303,19 @@ def _load_map_snapshot() -> dict[str, Any]:
         return json.loads((_DATA_DIR / "dropi_cities_snapshot.json").read_text(encoding="utf-8"))
     except Exception:
         return {"captured_at": None, "cities": [], "departments": [], "destination_count": 0}
+
+
+@lru_cache(maxsize=1)
+def _load_dropi_cod_scan_snapshot() -> dict[str, Any] | None:
+    """Load the latest complete-enough, product-specific live COD scan."""
+    try:
+        path = _DATA_DIR / "dropi_cod_coverage_scan.json"
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(payload.get("results"), list) or not payload.get("results"):
+            return None
+        return payload
+    except (OSError, ValueError, TypeError):
+        return None
 
 
 def _load_city_overrides() -> dict[str, dict[str, str]]:
@@ -1200,12 +1214,14 @@ async def get_map_catalog(demo: bool = True) -> dict[str, Any]:
     else:
         catalog = await _get_dropi_map_catalog()
     coverage = await asyncio.to_thread(_get_dropi_coverage_snapshot)
+    cod_scan = None if demo else _load_dropi_cod_scan_snapshot()
     return {
         **catalog,
         "coverage": coverage["rows"],
         "coverage_mode": coverage["mode"],
         "coverage_as_of": coverage["as_of"],
         "coverage_stale": coverage["stale"],
+        "cod_scan": cod_scan,
     }
 
 

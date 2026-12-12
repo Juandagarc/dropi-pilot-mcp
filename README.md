@@ -15,6 +15,8 @@ Construido para la **Hackatón Dropi 2026 (MCP)**, alineado con los 5 pilares of
 - Los municipios se trazan con límites simplificados del [IGAC](https://mapas2.igac.gov.co/server/rest/services/ordenamiento/instrumentospot/FeatureServer/1); el mapa base usa OpenFreeMap y OpenStreetMap.
 - El catálogo live consulta `list_departments` y `search_cities` de Dropi. El snapshot de respaldo se fecha y etiqueta como tal, y no habilita cotizaciones.
 - Las tarifas actuales vienen de `quote_shipping` para el destino, producto, valor, cantidad y modalidad seleccionados. La cobertura guardada y el histórico de pedidos se muestran como fuentes separadas.
+- `backend/data/dropi_cod_coverage_scan.json` guarda una cotización COD por cada localidad Dropi del último barrido. El mapa distingue COD confirmado, sin COD y sin respuesta; los valores corresponden al producto y precio de referencia registrados en el archivo.
+- Para actualizarlo, ejecuta `python scripts/scan_dropi_cod_coverage.py --workers 4` con la sesión de producción conectada. El script retoma localidades conocidas del mismo escenario, vuelve a consultar las que quedaron sin respuesta y nunca crea órdenes.
 - `GET /api/map/catalog`, `GET /api/map/history`, `GET /api/map/geometry/{layer}` y `POST /api/freight/estimate` alimentan la vista.
 - Para compilar de forma reproducible, instala el frontend con `npm ci` usando `frontend/package-lock.json`.
 
