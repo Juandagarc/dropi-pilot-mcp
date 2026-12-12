@@ -78,6 +78,10 @@ _STATE: dict[str, Any] = {
 }
 
 _DATA_DIR = Path(__file__).resolve().parents[1] / "data"
+_COD_COVERAGE_PATH = Path(os.getenv(
+    "DROPI_COD_COVERAGE_PATH",
+    str(_DATA_DIR / "dropi_cod_coverage_scan.json"),
+))
 _STATIC_GEO_DIR = Path(__file__).resolve().parents[1] / "static" / "geo"
 if not _STATIC_GEO_DIR.exists():
     _STATIC_GEO_DIR = Path(__file__).resolve().parents[2] / "frontend" / "public" / "geo"
@@ -309,8 +313,7 @@ def _load_map_snapshot() -> dict[str, Any]:
 def _load_dropi_cod_scan_snapshot() -> dict[str, Any] | None:
     """Load the latest complete-enough, product-specific live COD scan."""
     try:
-        path = _DATA_DIR / "dropi_cod_coverage_scan.json"
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = json.loads(_COD_COVERAGE_PATH.read_text(encoding="utf-8"))
         if not isinstance(payload.get("results"), list) or not payload.get("results"):
             return None
         return payload

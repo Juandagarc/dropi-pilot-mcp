@@ -17,6 +17,8 @@ Construido para la **Hackatón Dropi 2026 (MCP)**, alineado con los 5 pilares of
 - Las tarifas actuales vienen de `quote_shipping` para el destino, producto, valor, cantidad y modalidad seleccionados. La cobertura guardada y el histórico de pedidos se muestran como fuentes separadas.
 - `backend/data/dropi_cod_coverage_scan.json` guarda una cotización COD por cada localidad Dropi del último barrido. El mapa distingue COD confirmado, sin COD y sin respuesta; los valores corresponden al producto y precio de referencia registrados en el archivo.
 - Para actualizarlo, ejecuta `python scripts/scan_dropi_cod_coverage.py --workers 4` con la sesión de producción conectada. El script retoma localidades conocidas del mismo escenario, vuelve a consultar las que quedaron sin respuesta y nunca crea órdenes.
+- El escaneo está en el volumen nombrado `dropipilot-cod-coverage`, montado en `/app/persistent` en Docker Compose y Coolify Persistent Storage. Así sobrevive reinicios y recreaciones del contenedor. El arranque inicializa el volumen desde el JSON del commit y solo lo reemplaza si el commit trae un `captured_at` más reciente. En Coolify, conserva el storage `/app/persistent`; no borres el volumen ni uses `docker compose down -v`.
+- `DROPI_COD_COVERAGE_PATH` dirige al volumen tanto la lectura del mapa como las escrituras del escáner dentro del contenedor; localmente el valor predeterminado sigue siendo `backend/data/dropi_cod_coverage_scan.json`.
 - `GET /api/map/catalog`, `GET /api/map/history`, `GET /api/map/geometry/{layer}` y `POST /api/freight/estimate` alimentan la vista.
 - Para compilar de forma reproducible, instala el frontend con `npm ci` usando `frontend/package-lock.json`.
 

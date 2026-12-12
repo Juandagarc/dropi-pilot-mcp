@@ -5,4 +5,11 @@ services:
       - "8080:8080"
     environment:
       - PORT=8080
+      - DROPI_COD_COVERAGE_PATH=/app/persistent/dropi_cod_coverage_scan.json
+    volumes:
+      - cod_coverage:/app/persistent
     restart: unless-stopped
+
+volumes:
+  cod_coverage:
+    name: dropipilot-cod-coverage

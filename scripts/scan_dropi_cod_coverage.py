@@ -20,7 +20,10 @@ from typing import Any
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_OUTPUT = ROOT / "backend" / "data" / "dropi_cod_coverage_scan.json"
+DEFAULT_OUTPUT = Path(os.getenv(
+    "DROPI_COD_COVERAGE_PATH",
+    str(ROOT / "backend" / "data" / "dropi_cod_coverage_scan.json"),
+))
 
 
 def fetch_json(url: str, body: dict[str, Any] | None = None, timeout: int = 60) -> dict[str, Any]:
