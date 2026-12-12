@@ -687,11 +687,16 @@ async def toggle_read_only(body: ReadOnlyIn) -> dict[str, bool]:
 @app.get("/api/orders")
 async def list_all_orders(
     demo: bool = True,
-    from_date: str | None = None,
-    until_date: str | None = None,
+    from_date: date | None = None,
+    until_date: date | None = None,
 ) -> dict[str, Any]:
     client: DropiMcpClient = _STATE["client"]
-    if demo or not client.access_token:
+    until_d = until_date or date.today()
+    frm_d = from_date or (until_d - timedelta(days=179))
+    if frm_d > until_d:
+        raise HTTPException(status_code=400, detail="La fecha inicial debe ser anterior o igual a la fecha final.")
+
+    if demo:
         return {
             "mode": "demo",
             "items": [
@@ -709,28 +714,102 @@ async def list_all_orders(
                 }
                 for d in DEMO_PRE_DISPATCH
             ],
+            "from_date": frm_d.isoformat(),
+            "until_date": until_d.isoformat(),
+            "count": len(DEMO_PRE_DISPATCH),
+            "complete": False,
+            "warning": "Datos de demostración; no son pedidos reales de Dropi.",
         }
 
-    until_d = date.fromisoformat(until_date) if until_date else date.today()
-    frm_d = date.fromisoformat(from_date) if from_date else (until_d - timedelta(days=29))
+    if not client.access_token:
+        return {
+            "mode": "disconnected", "items": [], "from_date": frm_d.isoformat(),
+            "until_date": until_d.isoformat(), "count": 0, "complete": False,
+            "warning": "Dropi no está conectado. Vuelve a conectar la cuenta para cargar pedidos reales.",
+        }
+
     all_orders: list[dict[str, str]] = []
+    seen_ids: set[str] = set()
+    pages_scanned = 0
+    complete = True
+    warning: str | None = None
+    max_orders = 20000
+    max_pages_per_window = 1000
     cur_start = frm_d
-    while cur_start <= until_d and len(all_orders) < 500:
+    while cur_start <= until_d and len(all_orders) < max_orders:
         cur_end = min(cur_start + timedelta(days=29), until_d)
         start = 0
-        while start < 300:
-            res = await client.call_tool(
-                "list_orders",
-                {"from": cur_start.isoformat(), "until": cur_end.isoformat(), "start": start, "result_number": 100},
-            )
-            batch = parse_toon_items(res["raw"])
-            all_orders.extend(batch)
+        window_pages = 0
+        while True:
+            if window_pages >= max_pages_per_window or len(all_orders) >= max_orders:
+                complete = False
+                warning = (
+                    f"Se alcanzó el límite de seguridad de {max_orders:,} pedidos; el rango puede estar incompleto."
+                    if len(all_orders) >= max_orders
+                    else "Se alcanzó el límite de páginas de Dropi para un bloque de fechas; el rango puede estar incompleto."
+                )
+                break
+            try:
+                res = await client.call_tool(
+                    "list_orders",
+                    {"from": cur_start.isoformat(), "until": cur_end.isoformat(), "start": start, "result_number": 100},
+                )
+            except Exception as exc:
+                message = str(exc)
+                if _is_revoked_message(message):
+                    warning = _mark_dropi_session_revoked()
+                else:
+                    warning = "Dropi no permitió completar la lectura de pedidos para este rango."
+                complete = False
+                break
+
+            raw = str(res.get("raw") or "")
+            tool_result = res.get("result")
+            if isinstance(tool_result, dict) and tool_result.get("isError"):
+                warning = _mark_dropi_session_revoked() if _is_revoked_message(raw) else "Dropi devolvió un error al leer pedidos; el resultado puede estar incompleto."
+                complete = False
+                break
+            batch = parse_toon_items(raw)
+            pages_scanned += 1
+            window_pages += 1
+            if not batch:
+                break
+
+            new_rows = 0
+            for order in batch:
+                order_id = str(order.get("order_id") or order.get("id") or "").strip()
+                if order_id and order_id in seen_ids:
+                    continue
+                if order_id:
+                    seen_ids.add(order_id)
+                all_orders.append(order)
+                new_rows += 1
+            if len(batch) >= 100 and new_rows == 0:
+                complete = False
+                warning = "Dropi repitió una página de pedidos; se detuvo la lectura para evitar duplicados."
+                break
             if len(batch) < 100:
                 break
-            start += 100
+            start += len(batch)
+        if not complete:
+            break
         cur_start = cur_end + timedelta(days=1)
 
-    return {"mode": "live", "items": all_orders}
+    if len(all_orders) >= max_orders and cur_start <= until_d:
+        complete = False
+        warning = warning or f"Se alcanzó el límite de seguridad de {max_orders:,} pedidos; el rango puede estar incompleto."
+
+    all_orders.sort(key=lambda order: str(order.get("created_at") or ""), reverse=True)
+    return {
+        "mode": "live" if complete else ("partial" if all_orders else "error"),
+        "items": all_orders,
+        "from_date": frm_d.isoformat(),
+        "until_date": until_d.isoformat(),
+        "count": len(all_orders),
+        "pages_scanned": pages_scanned,
+        "complete": complete,
+        "warning": warning,
+    }
 
 
 def _parse_order_detail(raw: str, order_id: str) -> dict[str, Any]:

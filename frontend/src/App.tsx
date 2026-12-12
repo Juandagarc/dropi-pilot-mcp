@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useEffect, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { BookOpen, Bot, Check, ClipboardList, Copy, Lock, Map as MapIcon, Package, Rocket, ShieldCheck, TrendingUp, Unlock, Volume2 } from 'lucide-react';
 const MapExplorer = lazy(() => import('./MapExplorer'));
 
@@ -19,6 +19,19 @@ interface PreDispatchItem {
 
 const INK = '#0F172A';
 const DROPI_ORANGE = '#FF6B00';
+
+const isoLocalDate = (value: Date) => {
+  const year = value.getFullYear();
+  const month = String(value.getMonth() + 1).padStart(2, '0');
+  const day = String(value.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+const daysAgoIso = (days: number) => {
+  const value = new Date();
+  value.setDate(value.getDate() - days);
+  return isoLocalDate(value);
+};
 
 const cartoonCard: React.CSSProperties = {
   background: '#FFFFFF',
@@ -145,6 +158,13 @@ export default function App() {
   const [copied, setCopied] = useState(false);
 
   const [orders, setOrders] = useState<any[]>([]);
+  const [ordersFromDate, setOrdersFromDate] = useState(() => daysAgoIso(179));
+  const [ordersUntilDate, setOrdersUntilDate] = useState(() => isoLocalDate(new Date()));
+  const [ordersPreset, setOrdersPreset] = useState<number | null>(180);
+  const [ordersLoading, setOrdersLoading] = useState(false);
+  const [ordersInfo, setOrdersInfo] = useState<any>(null);
+  const [ordersError, setOrdersError] = useState('');
+  const ordersRequestId = useRef(0);
   const [orderSearch, setOrderSearch] = useState('');
   const [orderStatusFilter, setOrderStatusFilter] = useState('TODOS');
   const [selectedOrder, setSelectedOrder] = useState<{ order_id: string; raw: string; order?: any } | null>(null);
@@ -161,10 +181,42 @@ export default function App() {
       .catch(() => {});
   };
 
+  const loadOrders = async (isDemo: boolean, from = ordersFromDate, until = ordersUntilDate) => {
+    const requestId = ++ordersRequestId.current;
+    const params = new URLSearchParams({ demo: String(isDemo), from_date: from, until_date: until });
+    setOrdersLoading(true);
+    setOrdersError('');
+    try {
+      const response = await fetch(`/api/orders?${params}`);
+      const data = await response.json();
+      if (requestId !== ordersRequestId.current) return;
+      if (!response.ok) {
+        setOrders([]);
+        setOrdersInfo(data);
+        setOrdersError(data.detail || 'No se pudieron cargar los pedidos.');
+        return;
+      }
+      setOrders(data.items || []);
+      setOrdersInfo(data);
+      if (data.mode === 'disconnected' || data.mode === 'error' || data.mode === 'partial') {
+        setOrdersError(data.warning || 'Dropi no pudo completar la lectura de pedidos.');
+      } else if (data.mode === 'demo') {
+        setOrdersError(data.warning || 'Se están mostrando pedidos de demostración.');
+      }
+    } catch {
+      if (requestId === ordersRequestId.current) {
+        setOrders([]);
+        setOrdersError('No se pudo consultar Dropi. Revisa la conexión e inténtalo de nuevo.');
+      }
+    } finally {
+      if (requestId === ordersRequestId.current) setOrdersLoading(false);
+    }
+  };
+
   const loadAll = (isDemo: boolean) => {
     const q = `demo=${isDemo}`;
     fetch(`/api/audit/leaks?${q}`).then((r) => r.json()).then((d) => setLeaksData(d)).catch(() => {});
-    fetch(`/api/orders?${q}`).then((r) => r.json()).then((d) => setOrders(d.items || [])).catch(() => {});
+    void loadOrders(isDemo);
     fetch('/api/webhooks').then((r) => r.json()).then((d) => setWebhooks(d.webhooks || [])).catch(() => {});
     fetch(`/api/pilar2/pre-dispatch?${q}`).then((r) => r.json()).then((d) => setPreDispatch(d.items || [])).catch(() => {});
     loadPnl(isDemo);
@@ -201,10 +253,9 @@ export default function App() {
             setDemoMode(false);
           } else {
             setShowLanding(true);
-            loadAll(true);
           }
         })
-        .catch(() => loadAll(true))
+        .catch(() => setShowLanding(true))
         .finally(() => setExchanging(false));
     } else {
       fetch('/api/health')
@@ -214,13 +265,11 @@ export default function App() {
             setConnected(true);
             setDemoMode(false);
             if (typeof h.read_only_lock === 'boolean') setReadOnlyLock(h.read_only_lock);
-            loadAll(false);
           } else {
             setShowLanding(true);
-            loadAll(true);
           }
         })
-        .catch(() => loadAll(true));
+        .catch(() => setShowLanding(true));
     }
   }, []);
 
@@ -556,7 +605,7 @@ export default function App() {
               <div>
                 <h2 style={{ margin: 0, fontSize: 20, fontWeight: 900 }}>Pedidos Contraentrega ({orders.length})</h2>
                 <p style={{ margin: '4px 0 0', fontSize: 13, color: '#475569' }}>
-                  Vista estilo Marketia con estado, guía, ciudad, transportadora y detalle completo en vivo desde Dropi MCP.
+                  Vista estilo Marketia · {ordersFromDate} → {ordersUntilDate} · {ordersInfo?.complete ? `${ordersInfo.pages_scanned || 0} páginas leídas completas desde Dropi` : 'lectura parcial o sin confirmar'}.
                 </p>
               </div>
               <input
@@ -566,6 +615,44 @@ export default function App() {
                 style={{ padding: '9px 14px', borderRadius: 12, border: `2.5px solid ${INK}`, background: '#FFF8EE', width: 290, maxWidth: '100%', fontWeight: 600 }}
               />
             </div>
+
+            <div style={{ display: 'flex', gap: 8, alignItems: 'end', flexWrap: 'wrap', marginTop: 14, padding: 12, border: `2px solid ${INK}`, borderRadius: 14, background: '#FFF8EE' }}>
+              {[7, 30, 90, 180].map((days) => (
+                <button
+                  key={days}
+                  type="button"
+                  disabled={ordersLoading}
+                  onClick={() => {
+                    const until = isoLocalDate(new Date());
+                    const from = daysAgoIso(days - 1);
+                    setOrdersPreset(days);
+                    setOrdersFromDate(from);
+                    setOrdersUntilDate(until);
+                    void loadOrders(demoMode, from, until);
+                  }}
+                  style={cartoonBtn(ordersPreset === days ? '#FDE047' : '#FFFFFF', INK)}
+                >
+                  {days} días
+                </button>
+              ))}
+              <label style={{ display: 'grid', gap: 4, fontSize: 11, fontWeight: 800, color: '#334155' }}>
+                Desde
+                <input type="date" value={ordersFromDate} max={ordersUntilDate} onChange={(e) => { setOrdersPreset(null); setOrdersFromDate(e.target.value); }} style={{ padding: '8px 10px', borderRadius: 9, border: `2px solid ${INK}`, background: '#FFFFFF' }} />
+              </label>
+              <label style={{ display: 'grid', gap: 4, fontSize: 11, fontWeight: 800, color: '#334155' }}>
+                Hasta
+                <input type="date" value={ordersUntilDate} min={ordersFromDate} max={isoLocalDate(new Date())} onChange={(e) => { setOrdersPreset(null); setOrdersUntilDate(e.target.value); }} style={{ padding: '8px 10px', borderRadius: 9, border: `2px solid ${INK}`, background: '#FFFFFF' }} />
+              </label>
+              <button type="button" disabled={ordersLoading || !ordersFromDate || !ordersUntilDate} onClick={() => { setOrdersPreset(null); void loadOrders(demoMode); }} style={cartoonBtn(DROPI_ORANGE, '#FFFFFF')}>
+                {ordersLoading ? 'Cargando pedidos…' : 'Consultar rango'}
+              </button>
+            </div>
+
+            {ordersError && (
+              <div role="status" style={{ marginTop: 10, padding: '10px 12px', borderRadius: 10, border: '2px solid #F59E0B', background: '#FFFBEB', color: '#78350F', fontWeight: 700, fontSize: 13 }}>
+                {ordersError}
+              </div>
+            )}
 
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 14 }}>
               {['TODOS', 'PENDIENTE', 'EN REPARTO', 'NOVEDAD', 'ENTREGADO', 'DEVOLUCION'].map((st) => (
