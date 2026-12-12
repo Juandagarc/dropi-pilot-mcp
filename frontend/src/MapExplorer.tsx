@@ -175,6 +175,8 @@ export default function MapExplorer({ demo }: { demo: boolean }) {
     map.addControl(new NavigationControl({ showCompass: true, visualizePitch: true }), 'top-right');
     map.on('error', (event) => {
       const message = event.error?.message || '';
+      const stack = event.error instanceof Error ? event.error.stack : undefined;
+      console.error(`[Dropi map] ${JSON.stringify({ message, stack })}`);
       if (message) setMapError(`El mapa no pudo cargar todos sus recursos: ${message.slice(0, 150)}`);
     });
     map.on('load', async () => {
