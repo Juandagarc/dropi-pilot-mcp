@@ -1166,6 +1166,7 @@ async def get_map_geometry(layer: str, request: Request):
     files = {
         "municipalities": "colombia-municipios-lite.geojson.gz",
         "departments": "colombia-departamentos-lite.geojson.gz",
+        "colombia-mask": "colombia-outside-mask.geojson.gz",
     }
     file_name = files.get(layer)
     if not file_name:
