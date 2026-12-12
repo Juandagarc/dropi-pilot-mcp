@@ -5,6 +5,7 @@ import asyncio
 import gzip
 import hashlib
 import json
+import logging
 import os
 import re
 import time
@@ -41,6 +42,7 @@ app = FastAPI(
     version="1.0.0",
     description="Open-source Operational, Antifraud & Financial Copilot for Dropi MCP",
 )
+logger = logging.getLogger(__name__)
 
 app.add_middleware(
     CORSMiddleware,
@@ -812,6 +814,49 @@ async def list_all_orders(
     }
 
 
+def _marketia_shipment_history(order_id: str) -> dict[str, Any]:
+    """Read the persisted shipment events for this Dropi order from the private software DB."""
+    db_url = os.getenv("MARKETIA_DB_URL")
+    if not db_url:
+        return {"state": "unavailable", "events": []}
+
+    conn = None
+    try:
+        import psycopg2
+
+        conn = psycopg2.connect(db_url, connect_timeout=5)
+        conn.set_session(readonly=True, autocommit=True)
+        cur = conn.cursor()
+        cur.execute("SET statement_timeout TO '5s'")
+        cur.execute(
+            "SELECT e.estado_crudo, e.estado_es, e.guia, e.transportadora, e.fuente, "
+            "e.ocurrido_at, e.externo_id "
+            "FROM cod_orders c JOIN shipment_events e "
+            "ON e.organization_id = c.organization_id AND e.order_kind = 'cod' AND e.order_id = c.id "
+            "WHERE c.organization_id = 21 AND c.dropi_order_id = %s "
+            "ORDER BY e.ocurrido_at, e.id LIMIT 200",
+            (str(order_id),),
+        )
+        rows = cur.fetchall()
+        cur.close()
+        events = [{
+            "status": row[0] or "",
+            "label": row[1] or row[0] or "Estado sin nombre",
+            "tracking_code": row[2] or "",
+            "carrier": row[3] or "",
+            "source": row[4] or "",
+            "occurred_at": row[5].isoformat() if row[5] else None,
+            "baseline": row[4] == "dropi_mcp" and ":" not in (row[6] or ""),
+        } for row in rows]
+        return {"state": "available" if events else "empty", "events": events}
+    except Exception as exc:
+        logger.warning("No se pudo consultar historial de envío: %s", type(exc).__name__)
+        return {"state": "unavailable", "events": []}
+    finally:
+        if conn is not None:
+            conn.close()
+
+
 def _parse_order_detail(raw: str, order_id: str) -> dict[str, Any]:
     import re as _re
     out: dict[str, Any] = {
@@ -853,10 +898,17 @@ async def get_order_detail(order_id: str, demo: bool = True) -> dict[str, Any]:
     client: DropiMcpClient = _STATE["client"]
     if demo or not client.access_token:
         raw = f'order_id: "{order_id}"\nstatus: PENDIENTE\ncustomer:\n  name: Cliente Demo\n  phone: "3124840195"\n  address: Cra 15 # 45-20\n  city: BOGOTA\nitems[1]{{product_id,product_name,qty,unit_price,subtotal}}:\n  2024557,HER LOSS FEROMONAS,1,99900,99900\ntotal: 99900\ncurrency: COP\ntracking_code: ""'
-        return {"mode": "demo", "order_id": order_id, "raw": raw, "order": _parse_order_detail(raw, order_id)}
+        order = _parse_order_detail(raw, order_id)
+        order["shipment_history"] = []
+        order["shipment_history_state"] = "demo"
+        return {"mode": "demo", "order_id": order_id, "raw": raw, "order": order}
     res = await client.call_tool("get_order", {"id": str(order_id)})
     raw = res.get("raw", "")
-    return {"mode": "live", "order_id": order_id, "raw": raw, "order": _parse_order_detail(raw, order_id)}
+    order = _parse_order_detail(raw, order_id)
+    history = await asyncio.to_thread(_marketia_shipment_history, order_id)
+    order["shipment_history"] = history["events"]
+    order["shipment_history_state"] = history["state"]
+    return {"mode": "live", "order_id": order_id, "raw": raw, "order": order}
 
 
 @app.get("/api/pilar2/pre-dispatch")

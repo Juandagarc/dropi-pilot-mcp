@@ -20,6 +20,26 @@ interface PreDispatchItem {
 const INK = '#0F172A';
 const DROPI_ORANGE = '#FF6B00';
 
+const formatShipmentDate = (value?: string | null) => {
+  if (!value) return 'Fecha no disponible';
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return 'Fecha no disponible';
+  return new Intl.DateTimeFormat('es-CO', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+    timeZone: 'America/Bogota',
+  }).format(date);
+};
+
+const shipmentSourceLabel = (source?: string) => ({
+  dropi_mcp: 'Dropi MCP',
+  dropi_webhook: 'Webhook Dropi',
+  dropi_api: 'API Dropi',
+  dropi_web: 'Panel Dropi',
+  dropi_csv: 'Archivo Dropi',
+  shopify: 'Shopify',
+}[source || ''] || source || 'Fuente registrada');
+
 const isoLocalDate = (value: Date) => {
   const year = value.getFullYear();
   const month = String(value.getMonth() + 1).padStart(2, '0');
@@ -835,6 +855,67 @@ export default function App() {
                   </div>
                 </div>
               )}
+
+              {selectedOrder.order && (() => {
+                const history = Array.isArray(selectedOrder.order.shipment_history)
+                  ? selectedOrder.order.shipment_history
+                  : [];
+                const historyState = selectedOrder.order.shipment_history_state;
+                return (
+                  <section style={{ marginTop: 14, padding: 16, borderRadius: 14, background: '#F8FAFC', border: `2px solid ${INK}` }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' }}>
+                      <div>
+                        <div style={{ fontSize: 11, fontWeight: 900, color: '#64748B' }}>SEGUIMIENTO DEL ENVÍO</div>
+                        <div style={{ fontSize: 15, fontWeight: 900, marginTop: 4 }}>Estados guardados en el software privado</div>
+                      </div>
+                      {history.length > 0 && (
+                        <span style={{ ...pill('GREEN'), fontSize: 11 }}>{history.length} {history.length === 1 ? 'estado' : 'estados'}</span>
+                      )}
+                    </div>
+                    <p style={{ margin: '8px 0 14px', color: '#475569', fontSize: 12, lineHeight: 1.5 }}>
+                      Se muestran en orden de registro. Para Dropi MCP, la hora indica cuándo el sistema observó el estado; el primer registro usa la fecha de creación del pedido.
+                    </p>
+                    {history.length > 0 ? (
+                      <ol style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+                        {history.map((event: any, index: number) => {
+                          const latest = index === history.length - 1;
+                          return (
+                            <li key={`${event.status}-${event.occurred_at}-${index}`} style={{ display: 'flex', gap: 12, minHeight: 64 }}>
+                              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: 14, flexShrink: 0 }}>
+                                <span style={{ width: 11, height: 11, marginTop: 4, borderRadius: '50%', background: latest ? DROPI_ORANGE : '#94A3B8', border: `2px solid ${INK}` }} />
+                                {index < history.length - 1 && <span style={{ width: 2, flex: 1, minHeight: 42, background: '#CBD5E1' }} />}
+                              </div>
+                              <div style={{ flex: 1, paddingBottom: 14 }}>
+                                <div style={{ display: 'flex', gap: 7, alignItems: 'center', flexWrap: 'wrap' }}>
+                                  <strong style={{ fontSize: 13 }}>{event.label || event.status || 'Estado sin nombre'}</strong>
+                                  {latest && <span style={{ ...pill('GREEN'), padding: '2px 7px', fontSize: 9 }}>Más reciente</span>}
+                                  {event.baseline && <span style={{ ...pill('YELLOW'), padding: '2px 7px', fontSize: 9 }}>Estado inicial</span>}
+                                </div>
+                                <div style={{ marginTop: 4, color: '#475569', fontSize: 11 }}>
+                                  {formatShipmentDate(event.occurred_at)}
+                                  {event.carrier && <> · {event.carrier}</>}
+                                  {event.tracking_code && <> · Guía {event.tracking_code}</>}
+                                </div>
+                                <span style={{ display: 'inline-block', marginTop: 5, borderRadius: 999, background: '#E2E8F0', padding: '2px 8px', color: '#334155', fontSize: 9, fontWeight: 800 }}>
+                                  {shipmentSourceLabel(event.source)}
+                                </span>
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ol>
+                    ) : (
+                      <div style={{ borderRadius: 10, background: '#FFFFFF', padding: 12, color: '#475569', fontSize: 12 }}>
+                        {historyState === 'unavailable'
+                          ? 'No se pudo consultar el historial persistido en este momento.'
+                          : historyState === 'demo'
+                            ? 'El modo demo no consulta el historial de envíos.'
+                            : 'Aún no hay estados sincronizados para este pedido. Cuando se registre un cambio aparecerá aquí.'}
+                      </div>
+                    )}
+                  </section>
+                );
+              })()}
 
               <div style={{ marginTop: 12 }}>
                 <button type="button" onClick={() => setShowRawOrder((v) => !v)} style={cartoonBtn('#FFFFFF', INK)}>
