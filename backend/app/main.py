@@ -995,51 +995,89 @@ async def get_order_detail(order_id: str, demo: bool = True) -> dict[str, Any]:
     return {"mode": "live", "order_id": order_id, "raw": raw, "order": order}
 
 
+def _fingerprint_has_history(fingerprint: dict[str, Any]) -> bool:
+    label = str(fingerprint.get("risk_label") or "").strip().casefold().replace("_", " ")
+    if any(marker in label for marker in ("sin registro", "sin historial", "sin datos", "no encontrado")):
+        return False
+    return "return_probability" in fingerprint or "delivery_probability" in fingerprint
+
+
 @app.get("/api/pilar2/pre-dispatch")
 async def get_pre_dispatch(demo: bool = True) -> dict[str, Any]:
     client: DropiMcpClient = _STATE["client"]
-    if demo or not client.access_token:
-        return {"mode": "demo", "items": DEMO_PRE_DISPATCH}
+    if demo:
+        demo_pending = [
+            {**item, "fingerprint": {**item.get("fingerprint", {}), "has_history": True}}
+            for item in DEMO_PRE_DISPATCH if "PENDIENTE" in str(item.get("status") or "").upper()
+        ]
+        return {"mode": "demo", "items": demo_pending, "pending_count": len(demo_pending), "warning": "Ejemplos de demostración; no son pedidos reales."}
+    await client.sync_access_token()
+    if not client.access_token:
+        return {"mode": "disconnected", "items": [], "warning": "Dropi no está conectado. No se muestran pedidos de demostración en la Cuenta Real."}
 
     until = date.today().isoformat()
     orders: list[dict[str, str]] = []
+    last_error = ""
     for days_back in (14, 30):
         frm = (date.today() - timedelta(days=days_back)).isoformat()
         try:
             res = await client.call_tool("list_orders", {"from": frm, "until": until, "start": 0, "result_number": 50})
+            if res.get("result", {}).get("isError"):
+                last_error = str(res.get("raw") or "Dropi no permitió leer los pedidos recientes.")
+                continue
             orders = parse_toon_items(res["raw"])
-            if orders:
+            last_error = ""
+            if any("PENDIENTE" in " ".join(o.get("status", "").upper().split()) for o in orders):
                 break
-        except Exception:
-            continue
+        except Exception as exc:
+            last_error = str(exc)
 
     if not orders:
-        return {"mode": "demo_fallback", "items": DEMO_PRE_DISPATCH}
+        if last_error:
+            if _is_revoked_message(last_error):
+                _mark_dropi_session_revoked()
+                return {"mode": "disconnected", "items": [], "warning": "La sesión de Dropi necesita sincronizarse o volver a conectarse."}
+            return {"mode": "error", "items": [], "warning": "No se pudieron cargar los pedidos recientes de Dropi."}
+        return {"mode": "empty", "items": [], "warning": "Dropi no encontró pedidos en los últimos 30 días."}
 
-    # Prioritize PENDIENTE first, then others, up to 10
-    pend = [o for o in orders if "PENDIENTE" in o.get("status", "").upper()]
-    others = [o for o in orders if "PENDIENTE" not in o.get("status", "").upper()]
-    selected = (pend + others)[:10]
+    # Este panel es una lista de trabajo: los pedidos ya despachados no son accionables aquí.
+    selected = [o for o in orders if "PENDIENTE" in " ".join(o.get("status", "").upper().split())][:10]
+    if not selected:
+        return {"mode": "live", "items": [], "warning": None, "pending_count": 0}
 
     items = []
     for o in selected:
         phone = o.get("customer_phone", "")
-        fp: dict[str, Any] = {"buyer_type": "Sin Registro", "risk_label": "Sin Registro", "delivery_probability": 0.0, "return_probability": 0.0}
+        fingerprint: dict[str, Any] = {
+            "buyer_type": "Sin registro", "risk_label": "Sin historial",
+            "delivery_probability": None, "return_probability": None,
+        }
         if phone:
             try:
                 fp_res = await client.call_tool("get_customer_fingerprint_profile", {"phone": phone})
                 parsed = parse_toon_kv(fp_res["raw"])
-                if parsed:
-                    fp = parsed
+                if parsed and not fp_res.get("result", {}).get("isError"):
+                    fingerprint = parsed
             except Exception:
                 pass
-        ret = float(fp.get("return_probability", 0) or 0)
-        if ret >= 50:
-            sem, rec = "RED", f"Pedir anticipo o confirmar por WhatsApp ({ret:.1f}% devolución)."
-        elif ret >= 20:
-            sem, rec = "YELLOW", f"Confirmar dirección exacta ({ret:.1f}% devolución)."
+
+        has_history = _fingerprint_has_history(fingerprint)
+        fingerprint["has_history"] = has_history
+        try:
+            return_probability = float(fingerprint.get("return_probability")) if has_history else None
+        except (TypeError, ValueError):
+            return_probability = None
+            has_history = False
+            fingerprint["has_history"] = False
+
+        if not has_history or return_probability is None:
+            sem, rec = "UNKNOWN", "Dropi no encontró historial para este celular. Confirma los datos y no tomes el semáforo como una señal de bajo riesgo."
+        elif return_probability >= 50:
+            sem, rec = "RED", f"Riesgo alto: {return_probability:.1f}% de devolución en el historial. Confirma al cliente o evalúa un anticipo."
+        elif return_probability >= 20:
+            sem, rec = "YELLOW", f"Revisión recomendada: {return_probability:.1f}% de devolución. Confirma dirección y disponibilidad."
         else:
-            sem, rec = "GREEN", "Despacho directo COD."
+            sem, rec = "GREEN", f"Riesgo histórico bajo: {return_probability:.1f}% de devolución. No garantiza que el pedido se entregue."
         masked = f"{phone[:3]}***{phone[-4:]}" if len(phone) >= 7 else phone
         items.append({
             "order_id": o.get("order_id", ""),
@@ -1048,36 +1086,52 @@ async def get_pre_dispatch(demo: bool = True) -> dict[str, Any]:
             "carrier": o.get("shipping_company", ""),
             "phone_masked": masked,
             "total": float(o.get("total", 0) or 0),
-            "fingerprint": fp,
-            "city_delivery_rate": 85.0,
+            "fingerprint": fingerprint,
             "semaphore": sem,
             "recommendation": rec,
         })
-    return {"mode": "live", "items": items}
+    return {"mode": "live", "items": items, "warning": None, "pending_count": len(items)}
 
 
 @app.post("/api/pilar2/check-phone")
 async def check_phone_live(body: PreDispatchCheckIn) -> dict[str, Any]:
     client: DropiMcpClient = _STATE["client"]
+    await client.sync_access_token()
     if not client.access_token:
-        # Deterministic demo fallback
-        return {
-            "mode": "demo",
-            "phone": body.phone,
-            "fingerprint": {"buyer_type": "Esporádico", "risk_label": "Probable", "delivery_probability": 66.67, "return_probability": 33.33},
-            "semaphore": "YELLOW",
-            "recommendation": "Modo Demo: conecta tu cuenta Dropi para consultar la huella real en vivo.",
-        }
-    res = await client.call_tool("get_customer_fingerprint_profile", {"phone": body.phone})
+        raise HTTPException(401, "Dropi no está conectado. Conecta la cuenta para consultar una huella real.")
+    try:
+        res = await client.call_tool("get_customer_fingerprint_profile", {"phone": body.phone})
+    except Exception as exc:
+        if _is_revoked_message(str(exc)):
+            _mark_dropi_session_revoked()
+            raise HTTPException(401, "La sesión de Dropi necesita sincronizarse o volver a conectarse.") from None
+        raise HTTPException(502, "No se pudo consultar el historial de este celular en Dropi.") from None
+    if res.get("result", {}).get("isError"):
+        raw_error = str(res.get("raw") or "")
+        if _is_revoked_message(raw_error):
+            _mark_dropi_session_revoked()
+            raise HTTPException(401, "La sesión de Dropi necesita sincronizarse o volver a conectarse.") from None
+        raise HTTPException(502, "Dropi no devolvió el historial de este celular.")
     fp = parse_toon_kv(res["raw"])
-    ret = float(fp.get("return_probability", 0) or 0)
-    if ret >= 50:
-        sem, rec = "RED", f"Riesgo alto ({ret:.1f}% devolución). Pedir anticipo o bloquear COD."
+    has_history = _fingerprint_has_history(fp)
+    fp["has_history"] = has_history
+    try:
+        ret = float(fp.get("return_probability")) if has_history else None
+    except (TypeError, ValueError):
+        ret = None
+        has_history = False
+        fp["has_history"] = False
+    if not has_history or ret is None:
+        sem, rec = "UNKNOWN", "Dropi no encontró historial suficiente para este celular. Confirma los datos y decide con otros factores."
+    elif ret >= 50:
+        sem, rec = "RED", f"Riesgo histórico alto: {ret:.1f}% de devolución. Confirma disponibilidad o evalúa un anticipo."
     elif ret >= 20:
-        sem, rec = "YELLOW", f"Riesgo moderado ({ret:.1f}% devolución). Confirmar por WhatsApp."
+        sem, rec = "YELLOW", f"Revisión recomendada: {ret:.1f}% de devolución. Confirma dirección y disponibilidad."
     else:
-        sem, rec = "GREEN", "Comprador seguro. Despacho directo COD."
-    return {"mode": "live", "phone": body.phone, "fingerprint": fp, "semaphore": sem, "recommendation": rec}
+        sem, rec = "GREEN", f"Riesgo histórico bajo: {ret:.1f}% de devolución. No garantiza que el pedido se entregue."
+    phone = body.phone.strip()
+    masked = f"{phone[:3]}***{phone[-2:]}" if len(phone) >= 7 else "***"
+    return {"mode": "live", "phone_masked": masked, "fingerprint": fp, "has_history": has_history, "semaphore": sem, "recommendation": rec}
 
 
 @app.get("/api/pilar3/pnl")
@@ -1086,63 +1140,126 @@ async def get_pnl(
     from_date: str | None = None,
     until_date: str | None = None,
     ad_spend: float = 0.0,
+    product_cost_pct: float = 36.0,
+    delivery_shipping_cop: float = 18000.0,
+    return_shipping_cop: float = 19000.0,
 ) -> dict[str, Any]:
     client: DropiMcpClient = _STATE["client"]
-    if demo or not client.access_token:
+    if demo:
         return {"mode": "demo", "pnl": DEMO_PNL}
+    await client.sync_access_token()
+    if not client.access_token:
+        return {"mode": "disconnected", "pnl": None, "warning": "Dropi no está conectado. No se muestran cifras de demostración en Cuenta Real."}
 
-    until_d = date.fromisoformat(until_date) if until_date else date.today()
-    frm_d = date.fromisoformat(from_date) if from_date else until_d.replace(day=1)
+    try:
+        until_d = date.fromisoformat(until_date) if until_date else date.today()
+        frm_d = date.fromisoformat(from_date) if from_date else until_d.replace(day=1)
+    except ValueError:
+        raise HTTPException(400, "Usa fechas válidas para el periodo.") from None
+    if frm_d > until_d:
+        raise HTTPException(400, "La fecha inicial debe ser anterior o igual a la final.")
     frm = frm_d.isoformat()
     until = until_d.isoformat()
 
-    all_orders: list[dict[str, str]] = []
-    cur_start = frm_d
-    while cur_start <= until_d and len(all_orders) < 1000:
-        cur_end = min(cur_start + timedelta(days=29), until_d)
-        start = 0
-        while start < 300:
-            res = await client.call_tool(
-                "list_orders",
-                {"from": cur_start.isoformat(), "until": cur_end.isoformat(), "start": start, "result_number": 100},
-            )
-            batch = parse_toon_items(res["raw"])
-            all_orders.extend(batch)
-            if len(batch) < 100:
-                break
-            start += 100
-        cur_start = cur_end + timedelta(days=1)
+    ad_spend = max(0.0, float(ad_spend or 0))
+    product_cost_pct = max(0.0, min(100.0, float(product_cost_pct or 0)))
+    delivery_shipping_cop = max(0.0, min(2_000_000.0, float(delivery_shipping_cop or 0)))
+    return_shipping_cop = max(0.0, min(2_000_000.0, float(return_shipping_cop or 0)))
 
-    ent = [o for o in all_orders if o.get("status", "").upper() == "ENTREGADO"]
-    dev = [o for o in all_orders if o.get("status", "").upper() == "DEVOLUCION EXITOSA"]
+    all_orders: list[dict[str, str]] = []
+    seen_ids: set[str] = set()
+    pagination_limited = False
+    pagination_warning = ""
+    max_orders = 20_000
+    cur_start = frm_d
+    try:
+        while cur_start <= until_d and len(all_orders) < max_orders:
+            cur_end = min(cur_start + timedelta(days=29), until_d)
+            start = 0
+            window_pages = 0
+            while window_pages < 1000 and len(all_orders) < max_orders:
+                res = await client.call_tool(
+                    "list_orders",
+                    {"from": cur_start.isoformat(), "until": cur_end.isoformat(), "start": start, "result_number": 100},
+                )
+                if res.get("result", {}).get("isError"):
+                    raise RuntimeError("Dropi no pudo completar la consulta de pedidos.")
+                batch = parse_toon_items(res["raw"])
+                if not batch:
+                    break
+                new_rows = 0
+                for order in batch:
+                    order_id = str(order.get("order_id") or order.get("id") or "").strip()
+                    if order_id and order_id in seen_ids:
+                        continue
+                    if order_id:
+                        seen_ids.add(order_id)
+                    all_orders.append(order)
+                    new_rows += 1
+                if len(batch) >= 100 and new_rows == 0:
+                    pagination_limited = True
+                    pagination_warning = "Dropi repitió una página; se detuvo la lectura para evitar duplicados. Acorta el periodo y vuelve a consultar."
+                    break
+                if len(batch) < 100:
+                    break
+                start += len(batch)
+                window_pages += 1
+            if window_pages >= 1000 and len(batch) >= 100:
+                pagination_limited = True
+                pagination_warning = "Dropi limitó un bloque de fechas a 1.000 páginas; las cifras son parciales. Acorta el periodo para revisar ese tramo."
+                break
+            if pagination_limited or len(all_orders) >= max_orders:
+                break
+            cur_start = cur_end + timedelta(days=1)
+        if len(all_orders) >= max_orders and cur_start <= until_d:
+            pagination_limited = True
+            pagination_warning = f"Se alcanzó el límite de seguridad de {max_orders:,} pedidos; las cifras son parciales. Acorta el periodo."
+    except Exception as exc:
+        if _is_revoked_message(str(exc)):
+            _mark_dropi_session_revoked()
+            return {"mode": "disconnected", "pnl": None, "warning": "La sesión de Dropi necesita sincronizarse o volver a conectarse."}
+        return {"mode": "error", "pnl": None, "warning": "No se pudo completar la lectura de pedidos de Dropi. No se calcularon resultados parciales."}
+
+    def _estado_normalizado(order: dict[str, str]) -> str:
+        value = " ".join(str(order.get("status") or "").upper().split())
+        return "".join(char for char in unicodedata.normalize("NFD", value) if unicodedata.category(char) != "Mn")
+
+    ent = [o for o in all_orders if _estado_normalizado(o) in ("ENTREGADO", "ENTREGA EXITOSA")]
+    dev = [o for o in all_orders if _estado_normalizado(o) in ("DEVOLUCION", "DEVOLUCION EXITOSA", "DEVUELTO", "DEVUELTO AL REMITENTE")]
     fin = len(ent) + len(dev)
     ef = round((len(ent) / fin * 100), 1) if fin else 0.0
     dr = round((len(dev) / fin * 100), 1) if fin else 0.0
     gross = sum(float(o.get("total", 0) or 0) for o in ent)
-    est_cogs = round(gross * 0.36)
-    est_ship = len(ent) * 18000
-    est_ret_ship = len(dev) * 19000
+    est_cogs = round(gross * product_cost_pct / 100)
+    est_ship = round(len(ent) * delivery_shipping_cop)
+    est_ret_ship = round(len(dev) * return_shipping_cop)
     net = gross - est_cogs - est_ship - est_ret_ship - ad_spend
-    roas = round((gross / ad_spend), 2) if ad_spend > 0 else 0.0
-    margin = round((net / gross * 100), 1) if gross > 0 else 0.0
+    roas = round((gross / ad_spend), 2) if ad_spend > 0 else None
+    margin = round((net / gross * 100), 1) if gross > 0 else None
 
-    city_map: dict[str, dict[str, Any]] = {}
-    source_for_cities = (ent + dev) if (ent or dev) else all_orders
-    for o in source_for_cities:
+    city_map: dict[tuple[str, str], dict[str, Any]] = {}
+    for o in ent + dev:
         c = o.get("city", "OTRA") or "OTRA"
-        if c not in city_map:
-            city_map[c] = {"city": c, "delivered": 0, "returned": 0, "carrier": o.get("shipping_company", ""), "net_cop": 0.0}
-        st = o.get("status", "").upper()
-        if st == "ENTREGADO":
-            city_map[c]["delivered"] += 1
-            city_map[c]["net_cop"] += float(o.get("total", 0) or 0) * 0.45
-        elif st == "DEVOLUCION EXITOSA":
-            city_map[c]["returned"] += 1
-            city_map[c]["net_cop"] -= 19000
+        carrier = o.get("shipping_company", "") or "Sin dato"
+        key = (c, carrier)
+        if key not in city_map:
+            city_map[key] = {"city": c, "delivered": 0, "returned": 0, "carrier": carrier, "estimated_net_cop": 0.0}
+        st = _estado_normalizado(o)
+        if st in ("ENTREGADO", "ENTREGA EXITOSA"):
+            order_revenue = float(o.get("total", 0) or 0)
+            city_map[key]["delivered"] += 1
+            city_map[key]["estimated_net_cop"] += order_revenue * (1 - product_cost_pct / 100) - delivery_shipping_cop
+        elif st in ("DEVOLUCION", "DEVOLUCION EXITOSA", "DEVUELTO", "DEVUELTO AL REMITENTE"):
+            city_map[key]["returned"] += 1
+            city_map[key]["estimated_net_cop"] -= return_shipping_cop
 
     top_cities = sorted(city_map.values(), key=lambda x: x["delivered"] + x["returned"], reverse=True)[:5]
+    for row in top_cities:
+        row["estimated_net_cop"] = round(row["estimated_net_cop"])
+        row["net_cop"] = row["estimated_net_cop"]
     return {
-        "mode": "live",
+        "mode": "partial" if pagination_limited else "live",
+        "warning": pagination_warning or None,
         "pnl": {
             "period": f"{frm} → {until}",
             "orders_total": len(all_orders),
@@ -1157,8 +1274,19 @@ async def get_pnl(
             "return_shipping_cop": est_ret_ship,
             "ad_spend_cop": ad_spend,
             "net_profit_cop": net,
+            "estimated_net_profit_cop": net,
             "roas_ads": roas,
             "real_net_margin_pct": margin,
+            "estimated_net_margin_pct": margin,
+            "closed_orders": fin,
+            "other_status_orders": max(0, len(all_orders) - fin),
+            "orders_complete": not pagination_limited,
+            "assumptions": {
+                "product_cost_pct": product_cost_pct,
+                "delivery_shipping_cop_per_order": delivery_shipping_cop,
+                "return_shipping_cop_per_order": return_shipping_cop,
+                "ad_spend_source": "Ingresado por el usuario; no sincronizado con Meta Ads.",
+            },
             "top_cities": top_cities,
         },
     }

@@ -11,9 +11,8 @@ interface PreDispatchItem {
   carrier: string;
   phone_masked: string;
   total: number;
-  fingerprint: { buyer_type: string; risk_label: string; delivery_probability: number; return_probability: number };
-  city_delivery_rate: number;
-  semaphore: 'RED' | 'YELLOW' | 'GREEN';
+  fingerprint: { buyer_type: string; risk_label: string; delivery_probability: number | null; return_probability: number | null; has_history?: boolean };
+  semaphore: 'RED' | 'YELLOW' | 'GREEN' | 'UNKNOWN';
   recommendation: string;
 }
 
@@ -53,6 +52,11 @@ const daysAgoIso = (days: number) => {
   return isoLocalDate(value);
 };
 
+const monthStartIso = () => {
+  const now = new Date();
+  return isoLocalDate(new Date(now.getFullYear(), now.getMonth(), 1));
+};
+
 const cartoonCard: React.CSSProperties = {
   background: '#FFFFFF',
   border: `3px solid ${INK}`,
@@ -84,9 +88,16 @@ const pill = (sem: string): React.CSSProperties => ({
   border: `2px solid ${INK}`,
   fontSize: 12,
   fontWeight: 800,
-  background: sem === 'RED' ? '#FECACA' : sem === 'YELLOW' ? '#FDE68A' : '#BBF7D0',
+  background: sem === 'RED' ? '#FECACA' : sem === 'YELLOW' ? '#FDE68A' : sem === 'GREEN' ? '#BBF7D0' : '#E2E8F0',
   color: INK,
 });
+
+const semaphoreLabel = (sem: string) => ({
+  RED: 'Riesgo alto', YELLOW: 'Confirmar antes de enviar', GREEN: 'Riesgo histórico bajo', UNKNOWN: 'Sin historial',
+} as Record<string, string>)[sem] || 'Sin historial';
+
+const cop = (value: number | null | undefined) => typeof value === 'number'
+  ? `$${Math.round(value).toLocaleString('es-CO')} COP` : '—';
 
 const productImageUrl = (product: any): string => {
   const values = [
@@ -144,13 +155,24 @@ export default function App() {
   const [connected, setConnected] = useState(false);
 
   const [preDispatch, setPreDispatch] = useState<PreDispatchItem[]>([]);
-  const [phoneInput, setPhoneInput] = useState('3124840195');
+  const [preDispatchMode, setPreDispatchMode] = useState('loading');
+  const [preDispatchWarning, setPreDispatchWarning] = useState('');
+  const [preDispatchLoading, setPreDispatchLoading] = useState(false);
+  const [phoneInput, setPhoneInput] = useState('');
   const [phoneResult, setPhoneResult] = useState<any>(null);
+  const [phoneError, setPhoneError] = useState('');
+  const [phoneLoading, setPhoneLoading] = useState(false);
 
   const [pnl, setPnl] = useState<any>(null);
-  const [fromDate, setFromDate] = useState('2026-12-01');
-  const [untilDate, setUntilDate] = useState('2026-12-07');
-  const [adSpend, setAdSpend] = useState('500000');
+  const [pnlMode, setPnlMode] = useState('loading');
+  const [pnlWarning, setPnlWarning] = useState('');
+  const [pnlLoading, setPnlLoading] = useState(false);
+  const [fromDate, setFromDate] = useState(() => monthStartIso());
+  const [untilDate, setUntilDate] = useState(() => isoLocalDate(new Date()));
+  const [adSpend, setAdSpend] = useState('0');
+  const [productCostPct, setProductCostPct] = useState('36');
+  const [deliveryShipping, setDeliveryShipping] = useState('18000');
+  const [returnShipping, setReturnShipping] = useState('19000');
 
   const [stock, setStock] = useState<any[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
@@ -194,11 +216,27 @@ export default function App() {
   const [whStatus, setWhStatus] = useState('');
   const [loadingDetail, setLoadingDetail] = useState(false);
 
-  const loadPnl = (isDemo: boolean) => {
-    fetch(`/api/pilar3/pnl?demo=${isDemo}&from_date=${fromDate}&until_date=${untilDate}&ad_spend=${Number(adSpend) || 0}`)
-      .then((r) => r.json())
-      .then((d) => setPnl(d.pnl || null))
-      .catch(() => {});
+  const loadPnl = async (isDemo: boolean) => {
+    const params = new URLSearchParams({
+      demo: String(isDemo), from_date: fromDate, until_date: untilDate,
+      ad_spend: String(Number(adSpend) || 0), product_cost_pct: String(Number(productCostPct) || 0),
+      delivery_shipping_cop: String(Number(deliveryShipping) || 0), return_shipping_cop: String(Number(returnShipping) || 0),
+    });
+    setPnlLoading(true);
+    setPnlWarning('');
+    try {
+      const response = await fetch(`/api/pilar3/pnl?${params}`);
+      const data = await response.json();
+      setPnl(data.pnl || null);
+      setPnlMode(data.mode || 'error');
+      setPnlWarning(!response.ok ? data.detail || 'No se pudo calcular el periodo.' : data.warning || '');
+    } catch {
+      setPnl(null);
+      setPnlMode('error');
+      setPnlWarning('No se pudo consultar Dropi. Revisa la conexión e inténtalo de nuevo.');
+    } finally {
+      setPnlLoading(false);
+    }
   };
 
   const loadOrders = async (isDemo: boolean, from = ordersFromDate, until = ordersUntilDate) => {
@@ -238,7 +276,18 @@ export default function App() {
     fetch(`/api/audit/leaks?${q}`).then((r) => r.json()).then((d) => setLeaksData(d)).catch(() => {});
     void loadOrders(isDemo);
     fetch('/api/webhooks').then((r) => r.json()).then((d) => setWebhooks(d.webhooks || [])).catch(() => {});
-    fetch(`/api/pilar2/pre-dispatch?${q}`).then((r) => r.json()).then((d) => setPreDispatch(d.items || [])).catch(() => {});
+    setPreDispatchLoading(true);
+    setPreDispatchWarning('');
+    fetch(`/api/pilar2/pre-dispatch?${q}`).then(async (r) => {
+      const d = await r.json();
+      setPreDispatch(d.items || []);
+      setPreDispatchMode(d.mode || 'error');
+      setPreDispatchWarning(!r.ok ? d.detail || 'No se pudieron cargar los pedidos.' : d.warning || '');
+    }).catch(() => {
+      setPreDispatch([]);
+      setPreDispatchMode('error');
+      setPreDispatchWarning('No se pudo consultar Dropi. Revisa la conexión e inténtalo de nuevo.');
+    }).finally(() => setPreDispatchLoading(false));
     loadPnl(isDemo);
     fetch(`/api/pilar4/stock-combos?${q}`).then((r) => r.json()).then((d) => {
       setStock(d.items || []);
@@ -333,17 +382,32 @@ export default function App() {
   };
 
   const checkPhone = async () => {
-    const res = await fetch('/api/pilar2/check-phone', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ phone: phoneInput }),
-    });
-    setPhoneResult(await res.json());
+    setPhoneLoading(true);
+    setPhoneError('');
+    setPhoneResult(null);
+    try {
+      const res = await fetch('/api/pilar2/check-phone', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: phoneInput }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setPhoneError(data.detail || 'No se pudo consultar el historial.');
+        return;
+      }
+      setPhoneResult(data);
+    } catch {
+      setPhoneError('No se pudo consultar Dropi. Revisa la conexión e inténtalo de nuevo.');
+    } finally {
+      setPhoneLoading(false);
+    }
   };
 
   const redCount = preDispatch.filter((i) => i.semaphore === 'RED').length;
   const yellowCount = preDispatch.filter((i) => i.semaphore === 'YELLOW').length;
   const greenCount = preDispatch.filter((i) => i.semaphore === 'GREEN').length;
+  const unknownCount = preDispatch.filter((i) => i.semaphore === 'UNKNOWN').length;
 
   const retFrac = comboRetPct / 100;
   const delFrac = Math.max(0.1, 1 - retFrac);
@@ -368,12 +432,12 @@ export default function App() {
             </div>
           </div>
           <p style={{ fontSize: 15, color: '#334155', lineHeight: 1.6 }}>
-            Tu copiloto inteligente conectado al <strong>MCP oficial de Dropi</strong> para frenar devoluciones antes de despachar,
-            calcular tu P&amp;L real post-envío y automatizar alertas por Webhook.
+            Tu copiloto conectado al <strong>MCP oficial de Dropi</strong> para revisar pedidos antes de despachar,
+            estimar la rentabilidad con tus costos y automatizar alertas por Webhook.
           </p>
           <ul style={{ fontSize: 14, color: '#0F172A', lineHeight: 1.7, paddingLeft: 20, marginBottom: 20 }}>
-            <li><strong>Semáforo Pre-Despacho:</strong> detecta compradores con alto riesgo antes de perder el flete.</li>
-            <li><strong>P&amp;L Real &amp; Pedidos Contraentrega:</strong> efectividad, ciudades rentables y detalle en vivo.</li>
+            <li><strong>Antes de despachar:</strong> consulta el historial Dropi y detecta pedidos que conviene confirmar.</li>
+            <li><strong>Rentabilidad estimada &amp; pedidos:</strong> revisa entregas, devoluciones y costos editables.</li>
             <li><strong>Webhooks &amp; MCP Wrapper:</strong> conecta Claude, Cursor o n8n con tu cuenta en segundos.</li>
           </ul>
           <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
@@ -452,8 +516,8 @@ export default function App() {
           ['orders', 'Pedidos (Contraentrega)', ClipboardList],
           ['freight-map', 'Mapa de Fletes', MapIcon],
           ['pilar1', '1. Configuración & Webhooks', ShieldCheck],
-          ['pilar2', '2. Semáforo Pre-Despacho', ShieldCheck],
-          ['pilar3', '3. P&L Real', TrendingUp],
+          ['pilar2', '2. Antes de despachar', ShieldCheck],
+          ['pilar3', '3. Rentabilidad estimada', TrendingUp],
           ['pilar4', '4. Stock & Combos', Package],
           ['pilar5', '5. Swagger Live', BookOpen],
         ].map(([id, label, Icon]: any) => {
@@ -472,12 +536,12 @@ export default function App() {
             </div>
           </div>
           <p style={{ fontSize: 15, color: '#334155', lineHeight: 1.6 }}>
-            Tu copiloto inteligente conectado al <strong>MCP oficial de Dropi</strong> para frenar devoluciones antes de despachar,
-            calcular tu P&amp;L real post-envío y automatizar alertas por Webhook.
+            Tu copiloto conectado al <strong>MCP oficial de Dropi</strong> para revisar pedidos antes de despachar,
+            estimar la rentabilidad con tus costos y automatizar alertas por Webhook.
           </p>
           <ul style={{ fontSize: 14, color: '#0F172A', lineHeight: 1.7, paddingLeft: 20, marginBottom: 20 }}>
-            <li><strong>Semáforo Pre-Despacho:</strong> detecta compradores con alto riesgo antes de perder el flete.</li>
-            <li><strong>P&amp;L Real &amp; Pedidos Contraentrega:</strong> efectividad, ciudades rentables y detalle en vivo.</li>
+            <li><strong>Antes de despachar:</strong> consulta el historial Dropi y detecta pedidos que conviene confirmar.</li>
+            <li><strong>Rentabilidad estimada &amp; pedidos:</strong> revisa entregas, devoluciones y costos editables.</li>
             <li><strong>Webhooks &amp; MCP Wrapper:</strong> conecta Claude, Cursor o n8n con tu cuenta en segundos.</li>
           </ul>
           <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
@@ -537,7 +601,7 @@ export default function App() {
               {[
                 'Audita mis pedidos pendientes hoy',
                 '¿Qué ciudad me está haciendo perder plata?',
-                'Calcula mi P&L real de todo el año',
+                'Estima la rentabilidad de mis pedidos este año',
                 'Intenta despachar al comprador 3124840195',
               ].map((preset) => (
                 <button
@@ -726,12 +790,12 @@ export default function App() {
             </div>
           </div>
           <p style={{ fontSize: 15, color: '#334155', lineHeight: 1.6 }}>
-            Tu copiloto inteligente conectado al <strong>MCP oficial de Dropi</strong> para frenar devoluciones antes de despachar,
-            calcular tu P&amp;L real post-envío y automatizar alertas por Webhook.
+            Tu copiloto conectado al <strong>MCP oficial de Dropi</strong> para revisar pedidos antes de despachar,
+            estimar la rentabilidad con tus costos y automatizar alertas por Webhook.
           </p>
           <ul style={{ fontSize: 14, color: '#0F172A', lineHeight: 1.7, paddingLeft: 20, marginBottom: 20 }}>
-            <li><strong>Semáforo Pre-Despacho:</strong> detecta compradores con alto riesgo antes de perder el flete.</li>
-            <li><strong>P&amp;L Real &amp; Pedidos Contraentrega:</strong> efectividad, ciudades rentables y detalle en vivo.</li>
+            <li><strong>Antes de despachar:</strong> consulta el historial Dropi y detecta pedidos que conviene confirmar.</li>
+            <li><strong>Rentabilidad estimada &amp; pedidos:</strong> revisa entregas, devoluciones y costos editables.</li>
             <li><strong>Webhooks &amp; MCP Wrapper:</strong> conecta Claude, Cursor o n8n con tu cuenta en segundos.</li>
           </ul>
           <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
@@ -1035,140 +1099,164 @@ export default function App() {
 
       {tab === 'pilar2' && (
         <div style={{ display: 'grid', gap: 18 }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 14 }}>
-            {[
-              ['🔴 Alto Riesgo', redCount, '#FECACA'],
-              ['🟡 Precaución', yellowCount, '#FDE68A'],
-              ['🟢 Despacho Directo', greenCount, '#BBF7D0'],
-              ['💸 Flete Protegido Est.', `$${(redCount * 19000).toLocaleString()} COP`, '#BAE6FD'],
-            ].map(([lbl, val, bg]) => (
-              <div key={String(lbl)} style={{ padding: 14, borderRadius: 16, background: String(bg), border: `2.5px solid ${INK}`, boxShadow: `4px 4px 0px ${INK}` }}>
-                <div style={{ fontSize: 12, fontWeight: 800 }}>{lbl}</div>
-                <div style={{ fontSize: 22, fontWeight: 900, marginTop: 4 }}>{val}</div>
-              </div>
-            ))}
-          </div>
-
           <div style={cartoonCard}>
-            <h2 style={{ marginTop: 0, fontSize: 20, fontWeight: 900 }}>Pilar 2 · Semáforo Pre-Despacho (Anti-Devoluciones)</h2>
-            <p style={{ color: '#475569', fontSize: 13 }}>
-              Cruza en vivo <code>get_customer_fingerprint_profile</code> + tasa histórica por ciudad/transportadora antes de generar guía.
+            <h2 style={{ marginTop: 0, fontSize: 22, fontWeight: 900 }}>2. Antes de despachar</h2>
+            <p style={{ color: '#334155', margin: '6px 0 14px', lineHeight: 1.55 }}>
+              Revisa el historial de entregas y devoluciones del comprador antes de generar la guía. El semáforo es una señal para decidir si conviene confirmar el pedido; no predice ni garantiza el resultado.
             </p>
-            <div style={{ display: 'flex', gap: 10, marginTop: 12, flexWrap: 'wrap' }}>
-              <input
-                value={phoneInput}
-                onChange={(e) => setPhoneInput(e.target.value)}
-                placeholder="Celular (ej. 3124840195)"
-                style={{ padding: '10px 14px', borderRadius: 12, border: `2.5px solid ${INK}`, background: '#FFF8EE', width: 240, maxWidth: '100%', fontWeight: 700 }}
-              />
-              <button type="button" onClick={checkPhone} style={cartoonBtn('#4ADE80', INK)}>
-                Consultar Huella
-              </button>
+            <div role="status" style={{ padding: 12, borderRadius: 12, border: '2px solid #CBD5E1', background: preDispatchMode === 'demo' ? '#FEF3C7' : '#F8FAFC', fontSize: 13 }}>
+              {preDispatchMode === 'demo' ? 'Demostración: los datos que ves son ejemplos, no pedidos de tu cuenta.' : preDispatchMode === 'live' ? 'Cuenta Dropi: solo aparecen pedidos que siguen en estado Pendiente.' : preDispatchMode === 'loading' ? 'Consultando pedidos pendientes en Dropi…' : preDispatchWarning || 'No hay datos disponibles.'}
             </div>
-            {phoneResult && (
-              <div style={{ marginTop: 14, padding: 14, borderRadius: 14, background: '#FFF8EE', border: `2.5px solid ${INK}`, fontSize: 13, fontWeight: 600 }}>
-                <span style={pill(phoneResult.semaphore)}>{phoneResult.semaphore}</span>{' '}
-                <strong>{phoneResult.phone}</strong> — {phoneResult.recommendation}
-              </div>
-            )}
-          </div>
-
-          <div style={cartoonCard}>
-            <h3 style={{ marginTop: 0, fontWeight: 900 }}>Órdenes recientes evaluadas</h3>
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-                <thead>
-                  <tr style={{ borderBottom: `2.5px solid ${INK}`, textAlign: 'left' }}>
-                    <th style={{ padding: 10 }}>Pedido</th>
-                    <th style={{ padding: 10 }}>Ciudad · Transp.</th>
-                    <th style={{ padding: 10 }}>Huella Dropi</th>
-                    <th style={{ padding: 10 }}>Semáforo</th>
-                    <th style={{ padding: 10 }}>Acción Recomendada</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {preDispatch.map((it) => (
-                    <tr key={it.order_id} style={{ borderBottom: '1.5px solid #E2E8F0' }}>
-                      <td style={{ padding: 10, fontWeight: 800 }}>#{it.order_id} ({it.status})</td>
-                      <td style={{ padding: 10 }}>{it.city} · {it.carrier}</td>
-                      <td style={{ padding: 10 }}>Entrega {it.fingerprint.delivery_probability}% / Dev {it.fingerprint.return_probability}%</td>
-                      <td style={{ padding: 10 }}><span style={pill(it.semaphore)}>{it.semaphore}</span></td>
-                      <td style={{ padding: 10 }}>{it.recommendation}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {tab === 'pilar3' && pnl && (
-        <div style={{ display: 'grid', gap: 18 }}>
-          <div style={cartoonCard}>
-            <h2 style={{ marginTop: 0, fontSize: 20, fontWeight: 900 }}>Pilar 3 · P&L Real Post-Devolución ({pnl.period})</h2>
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 16 }}>
-              <div>
-                <div style={{ fontSize: 11, fontWeight: 800, marginBottom: 4 }}>Desde</div>
-                <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} style={{ padding: '8px 10px', borderRadius: 10, border: `2px solid ${INK}`, background: '#FFF8EE', fontWeight: 700 }} />
-              </div>
-              <div>
-                <div style={{ fontSize: 11, fontWeight: 800, marginBottom: 4 }}>Hasta</div>
-                <input type="date" value={untilDate} onChange={(e) => setUntilDate(e.target.value)} style={{ padding: '8px 10px', borderRadius: 10, border: `2px solid ${INK}`, background: '#FFF8EE', fontWeight: 700 }} />
-              </div>
-              <div>
-                <div style={{ fontSize: 11, fontWeight: 800, marginBottom: 4 }}>Gasto en Pauta (COP)</div>
-                <input type="number" value={adSpend} onChange={(e) => setAdSpend(e.target.value)} style={{ padding: '8px 10px', borderRadius: 10, border: `2px solid ${INK}`, background: '#FFF8EE', fontWeight: 700, width: 150 }} />
-              </div>
-              <button type="button" onClick={() => loadPnl(demoMode)} style={cartoonBtn(DROPI_ORANGE, '#FFFFFF')}>
-                Recalcular P&L
-              </button>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 14 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))', gap: 10, marginTop: 14 }}>
               {[
-                ['Efectividad Real', `${pnl.effectiveness_pct}% (${pnl.delivered}/${pnl.delivered + pnl.returned})`, '#BBF7D0'],
-                ['Utilidad Neta Real', `$${pnl.net_profit_cop.toLocaleString()} COP`, '#BAE6FD'],
-                ['ROAS en Meta Ads', `${pnl.roas_ads}x`, '#FDE68A'],
-                ['Margen Neto Real', `${pnl.real_net_margin_pct}%`, '#E9D5FF'],
-              ].map(([lbl, val, bg]) => (
-                <div key={String(lbl)} style={{ padding: 16, borderRadius: 16, background: String(bg), border: `2.5px solid ${INK}`, boxShadow: `4px 4px 0px ${INK}` }}>
-                  <div style={{ fontSize: 12, fontWeight: 800 }}>{lbl}</div>
-                  <div style={{ fontSize: 20, fontWeight: 900, marginTop: 4 }}>{val}</div>
+                ['Pendientes revisados', preDispatch.length, '#E2E8F0'],
+                ['Riesgo alto', redCount, '#FECACA'],
+                ['Confirmar primero', yellowCount, '#FDE68A'],
+                ['Riesgo histórico bajo', greenCount, '#BBF7D0'],
+                ['Sin historial', unknownCount, '#CBD5E1'],
+              ].map(([label, value, bg]) => (
+                <div key={String(label)} style={{ padding: 12, borderRadius: 14, background: String(bg), border: `2px solid ${INK}` }}>
+                  <div style={{ fontSize: 11, fontWeight: 800 }}>{label}</div>
+                  <div style={{ fontSize: 22, fontWeight: 900, marginTop: 3 }}>{value}</div>
                 </div>
               ))}
             </div>
           </div>
 
-          {pnl.top_cities?.length > 0 && (
-            <div style={cartoonCard}>
-              <h3 style={{ marginTop: 0, fontWeight: 900 }}>Rentabilidad por Ciudad</h3>
+          <div style={cartoonCard}>
+            <h3 style={{ marginTop: 0, fontWeight: 900 }}>Consultar historial de un celular</h3>
+            <p style={{ color: '#475569', fontSize: 13, marginTop: 0 }}>Dropi busca pedidos anteriores asociados al número. Si no encuentra historial, se mostrará como “Sin historial”, nunca como riesgo bajo.</p>
+            <div style={{ display: 'flex', gap: 10, marginTop: 12, flexWrap: 'wrap' }}>
+              <input
+                value={phoneInput}
+                onChange={(e) => setPhoneInput(e.target.value)}
+                placeholder="Celular del comprador"
+                aria-label="Celular del comprador"
+                style={{ padding: '10px 14px', borderRadius: 12, border: `2.5px solid ${INK}`, background: '#FFF8EE', width: 240, maxWidth: '100%', fontWeight: 700 }}
+              />
+              <button type="button" onClick={checkPhone} disabled={phoneLoading || phoneInput.trim().length < 7 || !connected} style={{ ...cartoonBtn('#4ADE80', INK), opacity: phoneLoading || phoneInput.trim().length < 7 || !connected ? 0.65 : 1 }}>
+                {phoneLoading ? 'Consultando…' : connected ? 'Consultar historial' : 'Conecta Dropi para consultar'}
+              </button>
+            </div>
+            {phoneError && <p role="alert" style={{ color: '#B91C1C', fontSize: 13, fontWeight: 700 }}>{phoneError}</p>}
+            {phoneResult && (
+              <div style={{ marginTop: 14, padding: 14, borderRadius: 14, background: '#FFF8EE', border: `2.5px solid ${INK}`, fontSize: 13 }}>
+                <span style={pill(phoneResult.semaphore)}>{semaphoreLabel(phoneResult.semaphore)}</span>{' '}
+                <strong>{phoneResult.phone_masked}</strong>
+                {phoneResult.has_history ? (
+                  <div style={{ marginTop: 8 }}>Historial Dropi: {phoneResult.fingerprint?.delivery_probability}% entregas · {phoneResult.fingerprint?.return_probability}% devoluciones.</div>
+                ) : <div style={{ marginTop: 8 }}>Dropi no reportó un historial suficiente para calcular porcentajes.</div>}
+                <div style={{ marginTop: 7 }}>{phoneResult.recommendation}</div>
+              </div>
+            )}
+          </div>
+
+          <div style={cartoonCard}>
+            <h3 style={{ marginTop: 0, fontWeight: 900 }}>Pedidos que todavía puedes revisar</h3>
+            {preDispatchLoading ? <p>Consultando los pedidos de Dropi…</p> : preDispatch.length === 0 ? (
+              <p style={{ color: '#475569' }}>{preDispatchMode === 'demo' ? 'La demostración no tiene pedidos pendientes para mostrar.' : preDispatchMode === 'live' ? 'No hay pedidos en estado Pendiente en la consulta reciente de Dropi.' : preDispatchWarning || 'Conecta Dropi para consultar pedidos pendientes.'}</p>
+            ) : (
               <div style={{ overflowX: 'auto' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                   <thead>
                     <tr style={{ borderBottom: `2.5px solid ${INK}`, textAlign: 'left' }}>
-                      <th style={{ padding: 10 }}>Ciudad</th>
-                      <th style={{ padding: 10 }}>Transp.</th>
-                      <th style={{ padding: 10 }}>Entregados</th>
-                      <th style={{ padding: 10 }}>Devueltos</th>
-                      <th style={{ padding: 10 }}>Impacto Neto</th>
+                      <th style={{ padding: 10 }}>Pedido</th>
+                      <th style={{ padding: 10 }}>Destino · transportadora</th>
+                      <th style={{ padding: 10 }}>Historial del comprador</th>
+                      <th style={{ padding: 10 }}>Lectura</th>
+                      <th style={{ padding: 10 }}>Qué hacer</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {pnl.top_cities.map((c: any) => (
-                      <tr key={c.city} style={{ borderBottom: '1.5px solid #E2E8F0' }}>
-                        <td style={{ padding: 10, fontWeight: 800 }}>{c.city}</td>
-                        <td style={{ padding: 10 }}>{c.carrier}</td>
-                        <td style={{ padding: 10 }}>{c.delivered}</td>
-                        <td style={{ padding: 10 }}>{c.returned}</td>
-                        <td style={{ padding: 10, fontWeight: 800, color: c.net_cop >= 0 ? '#15803D' : '#B91C1C' }}>
-                          ${Math.round(c.net_cop).toLocaleString()} COP
-                        </td>
+                    {preDispatch.map((it) => (
+                      <tr key={it.order_id} style={{ borderBottom: '1.5px solid #E2E8F0' }}>
+                        <td style={{ padding: 10, fontWeight: 800 }}>#{it.order_id}<div style={{ fontWeight: 500, color: '#64748B' }}>{it.status}</div></td>
+                        <td style={{ padding: 10 }}>{it.city} · {it.carrier}</td>
+                        <td style={{ padding: 10 }}>{it.fingerprint.has_history ? `${it.fingerprint.delivery_probability}% entregas · ${it.fingerprint.return_probability}% devoluciones` : 'Sin historial registrado'}</td>
+                        <td style={{ padding: 10 }}><span style={pill(it.semaphore)}>{semaphoreLabel(it.semaphore)}</span></td>
+                        <td style={{ padding: 10 }}>{it.recommendation}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {tab === 'pilar3' && (
+        <div style={{ display: 'grid', gap: 18 }}>
+          <div style={cartoonCard}>
+            <h2 style={{ marginTop: 0, fontSize: 22, fontWeight: 900 }}>3. Rentabilidad estimada {pnl?.period ? `· ${pnl.period}` : ''}</h2>
+            <p style={{ color: '#334155', margin: '6px 0 14px', lineHeight: 1.55 }}>
+              Los pedidos y sus estados vienen de Dropi. Para estimar el resultado usamos supuestos iniciales editables: producto 36%, flete entregado $18.000 y devuelto $19.000 por pedido. Dropi no entrega aquí los costos reales por pedido. El cálculo tampoco incluye impuestos, comisiones ni otros gastos. La pauta la ingresas tú; no está sincronizada con Meta Ads.
+            </p>
+            <div role="status" style={{ padding: 12, borderRadius: 12, border: '2px solid #CBD5E1', background: pnlMode === 'demo' ? '#FEF3C7' : '#F8FAFC', fontSize: 13, marginBottom: 14 }}>
+              {pnlMode === 'demo' ? 'Demostración: pedidos y cifras fijas de ejemplo; no corresponden a ventas reales. Los filtros y costos editables se aplican al consultar la Cuenta Dropi.' : pnlMode === 'live' ? 'Cuenta Dropi: se cuentan pedidos entregados y devueltos. Los demás estados quedan fuera de la tasa de entrega.' : pnlMode === 'partial' ? pnlWarning || 'Dropi devolvió solo una parte del periodo consultado.' : pnlMode === 'loading' ? 'Cargando pedidos y calculando el periodo…' : pnlWarning || 'No hay resultados para mostrar.'}
+            </div>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 16 }}>
+              <label style={{ fontSize: 11, fontWeight: 800 }}>Desde<br /><input disabled={demoMode || pnlLoading} type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} style={{ marginTop: 4, padding: '8px 10px', borderRadius: 10, border: `2px solid ${INK}`, background: '#FFF8EE', fontWeight: 700 }} /></label>
+              <label style={{ fontSize: 11, fontWeight: 800 }}>Hasta<br /><input disabled={demoMode || pnlLoading} type="date" value={untilDate} onChange={(e) => setUntilDate(e.target.value)} style={{ marginTop: 4, padding: '8px 10px', borderRadius: 10, border: `2px solid ${INK}`, background: '#FFF8EE', fontWeight: 700 }} /></label>
+              <label style={{ fontSize: 11, fontWeight: 800 }}>Gasto en anuncios (COP)<br /><input disabled={demoMode || pnlLoading} type="number" min="0" value={adSpend} onChange={(e) => setAdSpend(e.target.value)} style={{ marginTop: 4, padding: '8px 10px', borderRadius: 10, border: `2px solid ${INK}`, background: '#FFF8EE', fontWeight: 700, width: 150 }} /></label>
+              <label style={{ fontSize: 11, fontWeight: 800 }}>Costo producto (% de venta)<br /><input disabled={demoMode || pnlLoading} type="number" min="0" max="100" value={productCostPct} onChange={(e) => setProductCostPct(e.target.value)} style={{ marginTop: 4, padding: '8px 10px', borderRadius: 10, border: `2px solid ${INK}`, background: '#FFF8EE', fontWeight: 700, width: 145 }} /></label>
+              <label style={{ fontSize: 11, fontWeight: 800 }}>Flete promedio entregado (COP)<br /><input disabled={demoMode || pnlLoading} type="number" min="0" value={deliveryShipping} onChange={(e) => setDeliveryShipping(e.target.value)} style={{ marginTop: 4, padding: '8px 10px', borderRadius: 10, border: `2px solid ${INK}`, background: '#FFF8EE', fontWeight: 700, width: 165 }} /></label>
+              <label style={{ fontSize: 11, fontWeight: 800 }}>Flete promedio devuelto (COP)<br /><input disabled={demoMode || pnlLoading} type="number" min="0" value={returnShipping} onChange={(e) => setReturnShipping(e.target.value)} style={{ marginTop: 4, padding: '8px 10px', borderRadius: 10, border: `2px solid ${INK}`, background: '#FFF8EE', fontWeight: 700, width: 165 }} /></label>
+              <button type="button" disabled={demoMode || pnlLoading} onClick={() => loadPnl(demoMode)} style={{ ...cartoonBtn(DROPI_ORANGE, '#FFFFFF'), opacity: demoMode || pnlLoading ? 0.65 : 1 }}>
+                {pnlLoading ? 'Calculando…' : 'Actualizar cálculo'}
+              </button>
+            </div>
+            {pnl && (
+              <>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
+                  {[
+                    ['Entregados / devueltos', `${pnl.delivered} / ${pnl.returned}`, '#E2E8F0'],
+                    ['Entrega entre pedidos cerrados', (pnl.closed_orders ?? (Number(pnl.delivered || 0) + Number(pnl.returned || 0))) > 0 ? `${pnl.effectiveness_pct}%` : 'Sin pedidos cerrados', '#BBF7D0'],
+                    ['Ventas entregadas (brutas)', cop(pnl.gross_revenue_cop), '#BAE6FD'],
+                    ['Resultado estimado', cop(pnl.estimated_net_profit_cop ?? pnl.net_profit_cop), '#FDE68A'],
+                    ['ROAS indicativo', pnl.roas_ads == null ? 'Ingresa la pauta' : `${pnl.roas_ads}x`, '#E9D5FF'],
+                    ['Margen estimado', pnl.estimated_net_margin_pct == null && pnl.real_net_margin_pct == null ? '—' : `${pnl.estimated_net_margin_pct ?? pnl.real_net_margin_pct}%`, '#FCE7F3'],
+                  ].map(([label, value, bg]) => (
+                    <div key={String(label)} style={{ padding: 14, borderRadius: 16, background: String(bg), border: `2px solid ${INK}` }}>
+                      <div style={{ fontSize: 11, fontWeight: 800 }}>{label}</div>
+                      <div style={{ fontSize: 18, fontWeight: 900, marginTop: 5 }}>{value}</div>
+                    </div>
+                  ))}
+                </div>
+                <div style={{ marginTop: 14, padding: 12, borderRadius: 12, background: '#F8FAFC', color: '#334155', fontSize: 12, lineHeight: 1.55 }}>
+                  {pnlMode === 'demo' ? <><strong>Ejemplo fijo:</strong> estos resultados de demostración no se recalculan con los campos de arriba.</> : <>
+                    <strong>Cómo se calcula:</strong> ventas entregadas − costo supuesto del producto ({pnl.assumptions?.product_cost_pct ?? productCostPct}%) − flete entregado ({cop(pnl.assumptions?.delivery_shipping_cop_per_order ?? Number(deliveryShipping))} por pedido) − flete devuelto ({cop(pnl.assumptions?.return_shipping_cop_per_order ?? Number(returnShipping))} por pedido) − gasto en anuncios ({cop(pnl.ad_spend_cop)}).
+                    <br />Pedidos consultados: {pnl.orders_total ?? '—'} · En otros estados (no cuentan como entregados ni devueltos): {pnl.other_status_orders ?? pnl.in_process ?? '—'}.
+                    <br />ROAS indicativo = ventas entregadas ÷ gasto en anuncios; no demuestra qué ventas fueron atribuidas a anuncios.
+                  </>}
+                </div>
+              </>
+            )}
+          </div>
+
+          {pnl?.top_cities?.length > 0 && (
+            <div style={cartoonCard}>
+              <h3 style={{ marginTop: 0, fontWeight: 900 }}>5 segmentos con más pedidos · resultado estimado</h3>
+              <p style={{ color: '#475569', fontSize: 12, marginTop: -6 }}>{pnlMode === 'demo' ? 'Valores fijos de demostración; no se recalculan con los campos de costo.' : 'Usa los mismos supuestos de producto y flete. No reparte la pauta entre ciudades.'}</p>
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                  <thead>
+                    <tr style={{ borderBottom: `2.5px solid ${INK}`, textAlign: 'left' }}>
+                      <th style={{ padding: 10 }}>Ciudad</th><th style={{ padding: 10 }}>Transportadora</th><th style={{ padding: 10 }}>Entregados</th><th style={{ padding: 10 }}>Devueltos</th><th style={{ padding: 10 }}>Resultado estimado*</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pnl.top_cities.map((c: any) => {
+                      const cityNet = c.estimated_net_cop ?? c.net_cop;
+                      return <tr key={`${c.city}-${c.carrier}`} style={{ borderBottom: '1.5px solid #E2E8F0' }}>
+                        <td style={{ padding: 10, fontWeight: 800 }}>{c.city}</td><td style={{ padding: 10 }}>{c.carrier}</td><td style={{ padding: 10 }}>{c.delivered}</td><td style={{ padding: 10 }}>{c.returned}</td>
+                        <td style={{ padding: 10, fontWeight: 800, color: cityNet >= 0 ? '#15803D' : '#B91C1C' }}>{cop(cityNet)}</td>
+                      </tr>;
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              {pnlMode !== 'demo' && <p style={{ color: '#64748B', fontSize: 11 }}>*Antes de descontar pauta y otros gastos.</p>}
             </div>
           )}
         </div>
