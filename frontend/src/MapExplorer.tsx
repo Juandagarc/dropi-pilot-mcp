@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { GeoJSONSource, Map as MapLibreMap, NavigationControl, Popup } from 'maplibre-gl';
+import { GeoJSONSource, Map as MapLibreMap, NavigationControl, Popup, setWorkerUrl } from 'maplibre-gl';
+import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './MapExplorer.css';
+
+setWorkerUrl(maplibreWorkerUrl);
 
 type City = {
   dropi_city_id: number;
