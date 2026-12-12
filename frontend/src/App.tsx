@@ -605,7 +605,7 @@ export default function App() {
               <div>
                 <h2 style={{ margin: 0, fontSize: 20, fontWeight: 900 }}>Pedidos Contraentrega ({orders.length})</h2>
                 <p style={{ margin: '4px 0 0', fontSize: 13, color: '#475569' }}>
-                  Vista estilo Marketia · {ordersFromDate} → {ordersUntilDate} · {ordersInfo?.complete ? `${ordersInfo.pages_scanned || 0} páginas leídas completas desde Dropi` : 'lectura parcial o sin confirmar'}.
+                  Como se usa en el software privado · {ordersFromDate} → {ordersUntilDate} · {ordersInfo?.complete ? `${ordersInfo.pages_scanned || 0} páginas leídas completas desde Dropi` : 'lectura parcial o sin confirmar'}.
                 </p>
               </div>
               <input
