@@ -3,7 +3,7 @@
   "name": "DropiPilot MCP · Semáforo Pre-Despacho",
   "version": "1.0.0",
   "description": "Inyecta semáforos antifraude 🔴🟡🟢 y acciones de WhatsApp en tiempo real dentro de app.dropi.co usando DropiPilot MCP.",
-  "permissions": ["activeTab"],
+  "permissions": ["activeTab", "storage"],
   "host_permissions": [
     "https://app.dropi.co/*",
     "https://dropipilot.cerebria.co/*"

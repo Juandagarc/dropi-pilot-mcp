@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import gzip
 import hashlib
+import hmac
 import json
 import logging
 import os
@@ -18,11 +19,12 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app.demo_data import DEMO_PNL, DEMO_PRE_DISPATCH, DEMO_STOCK_COMBOS
+from app import delivery_tower
+from app.demo_data import DEMO_PNL, DEMO_PRE_DISPATCH, DEMO_STOCK_COMBOS, DEMO_TOWER_IMPACT, demo_tower_orders
 from app.mcp_client import (
     DROPI_MCP_URL,
     DROPI_OAUTH_AUTHORIZE,
@@ -41,15 +43,19 @@ app = FastAPI(
     title="DropiPilot MCP",
     version="1.0.0",
     description="Open-source Operational, Antifraud & Financial Copilot for Dropi MCP",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
 )
 logger = logging.getLogger(__name__)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    # Solo la extensión dentro de app.dropi.co llama desde otro origen, y se autentica con su clave.
+    allow_origins=["https://app.dropi.co"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type", "X-DropiPilot-Key"],
 )
 app.add_middleware(GZipMiddleware, minimum_size=1024)
 
@@ -62,6 +68,110 @@ async def prevent_stale_spa_shell(request: Request, call_next):
         response.headers["Pragma"] = "no-cache"
         response.headers["Expires"] = "0"
     return response
+
+# --- Acceso a la Cuenta Real -------------------------------------------------
+# El modo demo es público. Todo lo que lee la cuenta real de Dropi exige la clave
+# DROPIPILOT_ACCESS_KEY (cookie de sesión, cabecera X-DropiPilot-Key o Bearer).
+_SESSION_COOKIE = "dropipilot_session"
+_PUBLIC_API_PATHS = {"/api/health", "/api/session", "/api/session/logout", "/api/resources"}
+_PUBLIC_API_PREFIXES = ("/api/map/geometry/",)
+_DEMO_CAPABLE_PREFIXES = (
+    "/api/orders", "/api/pilar2/pre-dispatch", "/api/pilar3/pnl", "/api/opportunities",
+    "/api/map/catalog", "/api/map/history", "/api/pilar4/stock-combos", "/api/audit/leaks",
+    "/api/delivery-tower",
+)
+
+
+def _access_key() -> str:
+    return os.getenv("DROPIPILOT_ACCESS_KEY", "").strip()
+
+
+def _session_value(key: str) -> str:
+    return hmac.new(key.encode(), b"dropipilot-session-v1", hashlib.sha256).hexdigest()
+
+
+def _request_authenticated(request: Request) -> bool:
+    key = _access_key()
+    if not key:
+        return False
+    supplied = request.headers.get("x-dropipilot-key", "")
+    auth = request.headers.get("authorization", "")
+    if auth.lower().startswith("bearer "):
+        supplied = supplied or auth[7:].strip()
+    if supplied and hmac.compare_digest(supplied, key):
+        return True
+    cookie = request.cookies.get(_SESSION_COOKIE, "")
+    return bool(cookie) and hmac.compare_digest(cookie, _session_value(key))
+
+
+def _needs_access(request: Request) -> bool:
+    path = request.url.path
+    if request.method == "OPTIONS":
+        return False
+    if path == "/mcp":
+        return True
+    if not path.startswith("/api/"):
+        return False
+    if path in _PUBLIC_API_PATHS or path.startswith(_PUBLIC_API_PREFIXES):
+        return False
+    if request.method == "GET" and path.startswith(_DEMO_CAPABLE_PREFIXES):
+        return request.query_params.get("demo", "true").strip().lower() in ("false", "0", "no")
+    return True
+
+
+@app.middleware("http")
+async def require_access_for_real_account(request: Request, call_next):
+    if _needs_access(request) and not _request_authenticated(request):
+        if not _access_key():
+            return JSONResponse({"detail": "La Cuenta Real está deshabilitada: falta configurar DROPIPILOT_ACCESS_KEY."}, status_code=503)
+        return JSONResponse({"detail": "Ingresa la clave de acceso para ver la Cuenta Real. El modo demo es público."}, status_code=401)
+    return await call_next(request)
+
+
+# --- Datos de compradores ------------------------------------------------------
+# Nunca salen del servidor completos: nombres, teléfonos, direcciones, correos ni documentos.
+_PII_KEY = re.compile(r"(name|nombre|surname|apellido|phone|celular|telefono|tel\b|dir\b|direccion|address|email|correo|document|cedula|dni|nit)", re.I)
+_SAFE_KEYS = {"product_name", "shipping_company", "city", "state", "department", "carrier", "status", "rate_type", "payment_method"}
+
+
+def _mask_phone(value: Any) -> str:
+    digits = re.sub(r"\D", "", str(value or ""))
+    return f"•••• ••{digits[-2:]}" if len(digits) >= 7 else ("••••" if digits else "")
+
+
+def _mask_name(value: Any) -> str:
+    parts = [p for p in str(value or "").split() if p]
+    return " ".join(f"{p[0].upper()}." for p in parts[:2]) if parts else ""
+
+
+def _mask_value(key: str, value: Any) -> Any:
+    k = key.lower()
+    if k in _SAFE_KEYS or not _PII_KEY.search(k):
+        return value
+    if re.search(r"phone|celular|telefono|tel", k):
+        return _mask_phone(value)
+    if re.search(r"name|nombre|surname|apellido", k):
+        return _mask_name(value)
+    return "[oculto]" if value not in (None, "") else value
+
+
+def _mask_record(record: dict[str, Any]) -> dict[str, Any]:
+    return {k: _mask_record(v) if isinstance(v, dict) else _mask_value(str(k), v) for k, v in record.items()}
+
+
+def _redact_toon(raw: str) -> str:
+    """Oculta datos de compradores en la salida TOON/JSON cruda de Dropi antes de mostrarla."""
+    out: list[str] = []
+    for line in str(raw or "").splitlines():
+        m = re.match(r'^(\s*-?\s*"?)([A-Za-z0-9_]+)("?\s*:\s*)(.*?)(,?)$', line)
+        if m and m.group(4).strip() not in ("", "{", "[") and _mask_value(m.group(2), "x") != "x":
+            masked = _mask_value(m.group(2), m.group(4).strip().strip('"'))
+            line = f'{m.group(1)}{m.group(2)}{m.group(3)}"{masked}"{m.group(5)}'
+        out.append(line)
+    text = "\n".join(out)
+    # Cualquier celular colombiano suelto (por ejemplo, en filas tabulares) también se enmascara.
+    return re.sub(r"(?<!\d)(?:\+?57)?3\d{9}(?!\d)", lambda mm: _mask_phone(mm.group(0)), text)
+
 
 # In-memory session state for single-tenant / hackathon demo use
 _STATE: dict[str, Any] = {
@@ -655,8 +765,39 @@ class WebhookIn(BaseModel):
     secret: str = ""
 
 
+class SessionIn(BaseModel):
+    key: str
+
+
+@app.get("/api/session")
+async def session_status(request: Request) -> dict[str, Any]:
+    return {"authenticated": _request_authenticated(request), "configured": bool(_access_key())}
+
+
+@app.post("/api/session")
+async def session_login(body: SessionIn, request: Request) -> Response:
+    key = _access_key()
+    if not key:
+        raise HTTPException(503, "La Cuenta Real está deshabilitada en este servidor.")
+    if not hmac.compare_digest(body.key.strip(), key):
+        await asyncio.sleep(1.0)
+        raise HTTPException(401, "Clave incorrecta.")
+    response = JSONResponse({"authenticated": True})
+    response.set_cookie(_SESSION_COOKIE, _session_value(key), max_age=7 * 86400, httponly=True,
+                        secure=request.headers.get("x-forwarded-proto", request.url.scheme) == "https",
+                        samesite="strict", path="/")
+    return response
+
+
+@app.post("/api/session/logout")
+async def session_logout() -> Response:
+    response = JSONResponse({"authenticated": False})
+    response.delete_cookie(_SESSION_COOKIE, path="/")
+    return response
+
+
 @app.get("/api/health")
-async def health() -> dict[str, Any]:
+async def health(request: Request) -> dict[str, Any]:
     connection_error = _dropi_revocation_warning() or _STATE.get("dropi_catalog_last_error")
     revoked = bool(connection_error and ("revoc" in str(connection_error).casefold() or _is_revoked_message(str(connection_error))))
     return {
@@ -665,7 +806,9 @@ async def health() -> dict[str, Any]:
         "mcp_url": DROPI_MCP_URL,
         "connected": bool(_STATE["access_token"]) and not revoked,
         "connection_warning": connection_error,
-        "read_only_lock": _STATE["read_only_lock"],
+        "read_only_lock": True,
+        "creates_orders": False,
+        "authenticated": _request_authenticated(request),
     }
 
 
@@ -751,9 +894,10 @@ async def set_token(body: TokenIn) -> dict[str, Any]:
 
 @app.post("/api/security/read-only")
 async def toggle_read_only(body: ReadOnlyIn) -> dict[str, bool]:
-    _STATE["read_only_lock"] = body.enabled
-    _STATE["client"].read_only_lock = body.enabled
-    return {"read_only_lock": body.enabled}
+    # DropiPilot es de solo lectura: el bloqueo no se puede apagar desde la web.
+    if not body.enabled:
+        raise HTTPException(403, "DropiPilot nunca crea pedidos. Los pedidos se crean en Dropi con aprobación de una persona.")
+    return {"read_only_lock": True}
 
 
 @app.get("/api/orders")
@@ -776,7 +920,7 @@ async def list_all_orders(
                 {
                     "order_id": d["order_id"],
                     "status": d["status"],
-                    "customer_name": "Cliente Demo",
+                    "customer_name": "C. D.",
                     "customer_phone": d["phone_masked"],
                     "city": d["city"],
                     "shipping_company": d["carrier"],
@@ -875,7 +1019,7 @@ async def list_all_orders(
     all_orders.sort(key=lambda order: str(order.get("created_at") or ""), reverse=True)
     return {
         "mode": "live" if complete else ("partial" if all_orders else "error"),
-        "items": all_orders,
+        "items": [_mask_record(order) for order in all_orders],
         "from_date": frm_d.isoformat(),
         "until_date": until_d.isoformat(),
         "count": len(all_orders),
@@ -904,7 +1048,7 @@ def _marketia_shipment_history(order_id: str) -> dict[str, Any]:
             "e.ocurrido_at, e.externo_id "
             "FROM cod_orders c JOIN shipment_events e "
             "ON e.organization_id = c.organization_id AND e.order_kind = 'cod' AND e.order_id = c.id "
-            "WHERE c.organization_id = 21 AND c.dropi_order_id = %s "
+            "WHERE c.organization_id = 21 AND c.dropi_order_id = %s AND e.fuente = 'dropi_mcp' "
             "ORDER BY e.ocurrido_at, e.id LIMIT 200",
             (str(order_id),),
         )
@@ -968,8 +1112,10 @@ def _parse_order_detail(raw: str, order_id: str) -> dict[str, Any]:
 async def get_order_detail(order_id: str, demo: bool = True) -> dict[str, Any]:
     client: DropiMcpClient = _STATE["client"]
     if demo:
-        raw = f'order_id: "{order_id}"\nstatus: PENDIENTE\ncustomer:\n  name: Cliente Demo\n  phone: "3124840195"\n  address: Cra 15 # 45-20\n  city: BOGOTA\nitems[1]{{product_id,product_name,qty,unit_price,subtotal}}:\n  2024557,HER LOSS FEROMONAS,1,99900,99900\ntotal: 99900\ncurrency: COP\ntracking_code: ""'
+        raw = f'order_id: "{order_id}"\nstatus: PENDIENTE\ncustomer:\n  name: Cliente Demo\n  phone: "3000000001"\n  address: Calle Demo 1\n  city: BOGOTA\nitems[1]{{product_id,product_name,qty,unit_price,subtotal}}:\n  1000001,PRODUCTO DEMO,1,99900,99900\ntotal: 99900\ncurrency: COP\ntracking_code: ""'
         order = _parse_order_detail(raw, order_id)
+        order["customer"] = _mask_record(order["customer"])
+        raw = _redact_toon(raw)
         order["shipment_history"] = []
         order["shipment_history_state"] = "demo"
         return {"mode": "demo", "order_id": order_id, "raw": raw, "order": order}
@@ -989,6 +1135,8 @@ async def get_order_detail(order_id: str, demo: bool = True) -> dict[str, Any]:
             raise HTTPException(401, _mark_dropi_session_revoked())
         raise HTTPException(502, "Dropi no devolvió el detalle de este pedido.")
     order = _parse_order_detail(raw, order_id)
+    order["customer"] = _mask_record(order["customer"])
+    raw = _redact_toon(raw)
     history = await asyncio.to_thread(_marketia_shipment_history, order_id)
     order["shipment_history"] = history["events"]
     order["shipment_history_state"] = history["state"]
@@ -1078,7 +1226,8 @@ async def get_pre_dispatch(demo: bool = True) -> dict[str, Any]:
             sem, rec = "YELLOW", f"Revisión recomendada: {return_probability:.1f}% de devolución. Confirma dirección y disponibilidad."
         else:
             sem, rec = "GREEN", f"Riesgo histórico bajo: {return_probability:.1f}% de devolución. No garantiza que el pedido se entregue."
-        masked = f"{phone[:3]}***{phone[-4:]}" if len(phone) >= 7 else phone
+        masked = _mask_phone(phone)
+        fingerprint = _mask_record(fingerprint)
         items.append({
             "order_id": o.get("order_id", ""),
             "status": o.get("status", ""),
@@ -1091,6 +1240,70 @@ async def get_pre_dispatch(demo: bool = True) -> dict[str, Any]:
             "recommendation": rec,
         })
     return {"mode": "live", "items": items, "warning": None, "pending_count": len(items)}
+
+
+class ContactedIn(BaseModel):
+    order_id: str = Field(min_length=1, max_length=40)
+    contacted: bool = True
+
+
+@app.get("/api/delivery-tower")
+async def get_delivery_tower(demo: bool = True, days: int = 90) -> dict[str, Any]:
+    """Pedidos para rescatar hoy, transportadora por ciudad y medición de lo rescatado."""
+    if demo:
+        tower = delivery_tower.build_tower(demo_tower_orders())
+        tower["impact"] = DEMO_TOWER_IMPACT
+        return {"mode": "demo", "warning": "Datos ficticios de demostración.", **tower}
+    days = max(30, min(180, days))
+    cache = _STATE.get("tower_cache")
+    if cache and cache["days"] == days and cache["expires_at"] > time.monotonic():
+        return cache["data"]
+    until_d = date.today()
+    listing = await list_all_orders(demo=False, from_date=until_d - timedelta(days=days - 1), until_date=until_d)
+    if listing.get("mode") in ("disconnected", "error"):
+        return {"mode": listing.get("mode"), "warning": listing.get("warning"), "kpis": None, "rescue": [],
+                "carriers": [], "recommendations": [], "projection": None, "impact": None}
+    tower = await asyncio.to_thread(delivery_tower.build_tower, listing.get("items") or [], until_d, track=True)
+    data = {"mode": listing.get("mode"), "warning": listing.get("warning"), "days": days,
+            "generated_at": datetime.now(timezone.utc).isoformat(), **tower}
+    _STATE["tower_cache"] = {"days": days, "expires_at": time.monotonic() + 180, "data": data}
+    return data
+
+
+@app.get("/api/delivery-tower/plan")
+async def get_delivery_plan(demo: bool = True) -> dict[str, Any]:
+    """Plan del día escrito por Claude a partir de la Torre de entregas (sin datos de compradores)."""
+    from app import claude_plan
+
+    cache_key = "demo" if demo else "live"
+    cache = _STATE.setdefault("plan_cache", {}).get(cache_key)
+    ttl = 6 * 3600 if demo else 600
+    if cache and cache["expires_at"] > time.monotonic():
+        return {**cache["data"], "cached": True}
+    tower = await get_delivery_tower(demo=demo)
+    if not tower.get("kpis"):
+        raise HTTPException(409, tower.get("warning") or "No hay datos de Dropi para armar el plan.")
+    try:
+        result = await claude_plan.daily_plan(tower)
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)) from None
+    except Exception as exc:
+        logger.warning("Claude no respondió el plan: %s", type(exc).__name__)
+        raise HTTPException(502, "Claude no respondió. Intenta de nuevo en un momento.") from None
+    data = {"mode": tower.get("mode"), "generated_at": datetime.now(timezone.utc).isoformat(), **result}
+    _STATE["plan_cache"][cache_key] = {"expires_at": time.monotonic() + ttl, "data": data}
+    return {**data, "cached": False}
+
+
+@app.post("/api/delivery-tower/contacted")
+async def mark_tower_contacted(body: ContactedIn) -> dict[str, Any]:
+    try:
+        entry = await asyncio.to_thread(delivery_tower.mark_contacted, body.order_id, body.contacted)
+    except KeyError:
+        raise HTTPException(404, "Ese pedido no está en la lista de seguimiento.") from None
+    _STATE["tower_cache"] = None
+    _STATE.setdefault("plan_cache", {}).pop("live", None)
+    return {"ok": True, "order_id": body.order_id, "contacted_at": entry.get("contacted_at")}
 
 
 @app.post("/api/pilar2/check-phone")
@@ -1129,9 +1342,8 @@ async def check_phone_live(body: PreDispatchCheckIn) -> dict[str, Any]:
         sem, rec = "YELLOW", f"Revisión recomendada: {ret:.1f}% de devolución. Confirma dirección y disponibilidad."
     else:
         sem, rec = "GREEN", f"Riesgo histórico bajo: {ret:.1f}% de devolución. No garantiza que el pedido se entregue."
-    phone = body.phone.strip()
-    masked = f"{phone[:3]}***{phone[-2:]}" if len(phone) >= 7 else "***"
-    return {"mode": "live", "phone_masked": masked, "fingerprint": fp, "has_history": has_history, "semaphore": sem, "recommendation": rec}
+    masked = _mask_phone(body.phone)
+    return {"mode": "live", "phone_masked": masked, "fingerprint": _mask_record(fp), "has_history": has_history, "semaphore": sem, "recommendation": rec}
 
 
 @app.get("/api/pilar3/pnl")
@@ -1870,7 +2082,8 @@ async def swagger_call(body: ToolCallIn) -> dict[str, Any]:
     if not client.access_token:
         raise HTTPException(401, "Conecta un token OAuth2 de Dropi primero para ejecutar llamadas en vivo.")
     try:
-        return await client.call_tool(body.name, body.arguments, confirm_write=body.confirm_write)
+        res = await client.call_tool(body.name, body.arguments)
+        return {"raw": _redact_toon(res.get("raw", "")), "result": {"isError": bool((res.get("result") or {}).get("isError"))}}
     except PermissionError as exc:
         raise HTTPException(403, str(exc)) from exc
     except Exception as exc:
@@ -1917,7 +2130,7 @@ async def test_webhooks() -> dict[str, Any]:
         "event": "order.high_risk",
         "source": "dropi-pilot-mcp",
         "timestamp": date.today().isoformat(),
-        "data": {"order_id": "99758305", "city": "CASTILLA LA NUEVA", "return_probability": 66.67, "semaphore": "RED"},
+        "data": {"order_id": "DEMO-1001", "city": "CIUDAD DEMO", "return_probability": 66.67, "semaphore": "RED"},
     }
     raw = _json.dumps(payload).encode()
     results = []
@@ -1940,21 +2153,12 @@ async def test_webhooks() -> dict[str, Any]:
 # --- MCP Wrapper / Super-Server Endpoint (POST /mcp) ---
 _SUPER_TOOLS = [
     {
-        "name": "safe_create_order",
-        "description": "Firewall Anti-Devoluciones: valida huella digital del comprador y Read-Only Lock antes de llamar create_order en Dropi.",
+        "name": "check_buyer_before_order",
+        "description": "Antes de que una persona cree un pedido en Dropi: consulta el historial del celular y devuelve el semáforo de riesgo. Nunca crea pedidos.",
         "inputSchema": {
             "type": "object",
-            "properties": {
-                "phone": {"type": "string"},
-                "name": {"type": "string"},
-                "surname": {"type": "string"},
-                "dir": {"type": "string"},
-                "city": {"type": "string"},
-                "state": {"type": "string"},
-                "products": {"type": "array"},
-                "confirm_write": {"type": "boolean"},
-            },
-            "required": ["phone", "city"],
+            "properties": {"phone": {"type": "string"}},
+            "required": ["phone"],
         },
     },
     {
@@ -2015,18 +2219,16 @@ async def mcp_wrapper_endpoint(body: dict[str, Any]) -> dict[str, Any]:
             out = await get_pnl(demo=False)
             cities = out.get("pnl", {}).get("top_cities", [])
             return {"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": str(cities)}]}}
-        if tname == "safe_create_order":
-            phone = str(targs.get("phone", ""))
-            chk = await check_phone_live(PreDispatchCheckIn(phone=phone, city=str(targs.get("city", "BOGOTA"))))
-            if chk.get("semaphore") == "RED":
-                return {"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": f"BLOQUEADO POR FIREWALL: {chk.get('recommendation')}"}], "isError": True}}
-            if _STATE["read_only_lock"] and not targs.get("confirm_write"):
-                return {"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": "BLOQUEADO POR READ-ONLY LOCK: pasa confirm_write=true para crear envío real."}], "isError": True}}
-            res = await _STATE["client"].call_tool("create_order", targs, confirm_write=True)
-            return {"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": res.get("raw", "")}]}}
-        # Proxy native Dropi tools
-        res = await _STATE["client"].call_tool(tname, targs, confirm_write=bool(targs.get("confirm_write")))
-        return {"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": res.get("raw", "")}]}}
+        if tname == "check_buyer_before_order":
+            chk = await check_phone_live(PreDispatchCheckIn(phone=str(targs.get("phone", ""))))
+            text = f"{chk.get('semaphore')}: {chk.get('recommendation')} (DropiPilot no crea pedidos; la decisión es de una persona.)"
+            return {"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": text}]}}
+        # Proxy de solo lectura a las herramientas nativas de Dropi, con datos de compradores ocultos.
+        try:
+            res = await _STATE["client"].call_tool(tname, targs)
+        except PermissionError as exc:
+            return {"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": str(exc)}], "isError": True}}
+        return {"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": _redact_toon(res.get("raw", ""))}]}}
 
     return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method not found: {method}"}}
 
@@ -2090,7 +2292,7 @@ async def copilot_ask(body: CopilotIn) -> dict[str, Any]:
     trace: list[dict[str, Any]] = []
     t0 = _time.perf_counter()
 
-    # 1. Detect phone or safe_create_order intent
+    # 1. Detect phone check intent
     m_phone = _re.search(r"\b(3\d{9})\b", q)
     if ("despachar" in q or "crear" in q or "pedido" in q) and m_phone:
         ph = m_phone.group(1)
@@ -2101,26 +2303,26 @@ async def copilot_ask(body: CopilotIn) -> dict[str, Any]:
             "tool": "get_customer_fingerprint_profile",
             "ms": int((_time.perf_counter() - s1) * 1000),
             "status": "OK",
-            "detail": f"tel={ph} → {chk.get('semaphore')} ({chk.get('fingerprint', {}).get('return_probability', 0)}% dev.)",
+            "detail": f"tel={_mask_phone(ph)} → {chk.get('semaphore')} ({chk.get('fingerprint', {}).get('return_probability', 0)}% dev.)",
         })
         if chk.get("semaphore") == "RED":
             trace.append({
                 "step": 2,
-                "tool": "safe_create_order (Firewall)",
+                "tool": "check_buyer_before_order",
                 "ms": 1,
-                "status": "BLOCKED",
-                "detail": "Envío frenado automáticamente para proteger el flete.",
+                "status": "REVISAR",
+                "detail": "Riesgo alto: una persona decide si confirma, pide anticipo o no despacha.",
             })
-            answer = f"🛑 **FIREWALL ACTIVADO:** No despaché el pedido al `{ph}`. {chk.get('recommendation')}"
+            answer = f"🛑 **Riesgo alto:** confirma antes de despachar al `{_mask_phone(ph)}`. {chk.get('recommendation')}"
         else:
             trace.append({
                 "step": 2,
-                "tool": "safe_create_order (Read-Only Lock)",
+                "tool": "check_buyer_before_order",
                 "ms": 1,
-                "status": "LOCKED" if _STATE["read_only_lock"] else "OK",
-                "detail": "Read-Only Lock activo: requiere confirmación humana." if _STATE["read_only_lock"] else "Listo para crear.",
+                "status": "OK",
+                "detail": "DropiPilot no crea pedidos: el pedido lo crea una persona en Dropi.",
             })
-            answer = f"✅ **Comprador `{ph}` aprobado** ({chk.get('recommendation')})."
+            answer = f"✅ **Comprador `{_mask_phone(ph)}` sin alertas** ({chk.get('recommendation')})."
         return {"answer": answer, "trace": trace, "total_ms": int((_time.perf_counter() - t0) * 1000)}
 
     # 2. P&L / year / rentabilidad

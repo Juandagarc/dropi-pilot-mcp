@@ -1,14 +1,23 @@
 # DropiPilot MCP
 
-**El Copiloto Operativo, Antifraude y Financiero Open-Source para Dropi MCP** *(con Dev Hub Swagger & Guías Interactivas)*.
+**Más pedidos entregados con el MCP oficial de Dropi y Claude.** Construido para la Hackatón Dropi 2026.
 
-Construido para la **Hackatón Dropi 2026 (MCP)**, alineado con los 5 pilares oficiales:
-1. **Seguridad y Gobierno MCP:** OAuth2 PKCE, interruptor físico **Read-Only Lock** (bloquea `create_order` salvo confirmación humana), caché de 24h para los 4 recursos `dropi://` y parser nativo del formato **TOON**.
-2. **Radar de Efectividad & Semáforo Pre-Despacho (Anti-Devoluciones):** Cruza `get_customer_fingerprint_profile` + `quote_shipping` + tasa histórica por ciudad/transportadora antes de generar guía.
-3. **P&L Real Post-Devolución:** Cruza `list_orders` (`ENTREGADO` vs `DEVOLUCION EXITOSA`), COGS, fletes de ida/vuelta y gasto en pauta para mostrar la utilidad neta real.
-4. **Radar de Stock & Simulador de Combos:** Velocidad de venta diaria + alertas de quiebre + simulador de márgenes (*Paga 2, lleva 3*).
-5. **Dev Hub Swagger & Guías Interactivas:** Consola estilo OpenAPI/Swagger para las 11 herramientas, 4 recursos `dropi://` y el prompt `analyze_sales`.
-6. **Mapa de Fletes:** Mapa navegable de Colombia con departamentos y 1.123 municipios, enlazado al catálogo de localidades Dropi; explora cobertura, pedidos y efectividad por municipio y compara tarifas actuales por producto.
+En contraentrega, cada devolución cuesta el flete de ida y el de vuelta. Muchas se pueden evitar si alguien actúa a tiempo: el pedido que espera en oficina, el intento de entrega fallido, la novedad sin resolver, la guía quieta en bodega. DropiPilot los encuentra cada día en la cuenta real y dice qué hacer.
+
+1. **Torre de entregas:** lee `list_orders` y arma la lista de pedidos para rescatar hoy, por urgencia, con la acción y el mensaje para el cliente. Muestra la efectividad de 90 y 30 días y los escenarios si se rescatan.
+2. **Transportadora por ciudad:** compara la tasa de entrega de cada transportadora en cada ciudad con los pedidos cerrados de la tienda y recomienda el cambio cuando la diferencia es de 15 puntos o más (muestra mínima de 3 pedidos cerrados por opción).
+3. **Plan de hoy con Claude:** Claude recibe el resumen de la Torre (estados, ciudades, transportadoras, días y valores) y escribe el plan del día. Configura `ANTHROPIC_API_KEY`; modelo por defecto `claude-opus-5-5` (`CLAUDE_MODEL` para cambiarlo).
+4. **Medición de impacto:** cada pedido en riesgo queda en seguimiento (solo número y estado, en `/app/persistent/delivery_watch.json`). Al marcarlo como contactado, la Torre compara cuántos se entregan entre contactados y no contactados.
+5. **Antes de despachar:** `get_customer_fingerprint_profile` da el historial de entregas del celular antes de generar la guía.
+6. **Rentabilidad estimada, mapa de fletes y catálogo**, con `quote_shipping`, `search_cities`, `list_departments` y `list_products`.
+
+## Reglas que cumple
+
+- **Única fuente de datos:** el MCP oficial de Dropi (`https://mcp.dropi.co/mcp`). El historial de envíos solo muestra eventos guardados desde el MCP.
+- **Única IA:** Claude.
+- **Solo lectura:** el cliente MCP solo permite herramientas de consulta. `create_order` no se llama nunca; los pedidos los crea una persona en Dropi.
+- **Sin datos de compradores:** nombres, teléfonos y direcciones se ocultan en el servidor antes de responder, también en la salida cruda del MCP. A Claude no le llegan.
+- **Acceso:** el modo demo es público y usa datos ficticios. La cuenta real exige `DROPIPILOT_ACCESS_KEY` (cookie de sesión, cabecera `X-DropiPilot-Key` o `Authorization: Bearer`). Sin esa variable, la cuenta real queda deshabilitada.
 
 ## Mapa de Fletes
 
@@ -27,9 +36,9 @@ Construido para la **Hackatón Dropi 2026 (MCP)**, alineado con los 5 pilares of
 ### Backend (FastAPI)
 ```bash
 cd backend
-python -m venv .venv && .venv\Scripts\activate
+python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-uvicorn app.main:app --reload --port 8080
+DROPIPILOT_ACCESS_KEY=una-clave-larga uvicorn app.main:app --reload --port 8080
 ```
 
 ### Frontend (React + Vite)

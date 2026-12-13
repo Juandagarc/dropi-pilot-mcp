@@ -1,12 +1,12 @@
-"""Anonymized realistic demo dataset for judges to test DropiPilot MCP in 1 click."""
+"""Fictitious demo dataset (no real orders or buyers) for judges to test DropiPilot MCP in 1 click."""
 
 DEMO_PRE_DISPATCH = [
     {
-        "order_id": "99758305",
+        "order_id": "DEMO-1001",
         "status": "PENDIENTE",
-        "city": "CASTILLA LA NUEVA",
+        "city": "VILLAVICENCIO",
         "carrier": "INTERRAPIDISIMO",
-        "phone_masked": "312***0195",
+        "phone_masked": "•••• ••01",
         "total": 251910,
         "fingerprint": {
             "buyer_type": "Esporádico",
@@ -19,11 +19,11 @@ DEMO_PRE_DISPATCH = [
         "recommendation": "Pedir anticipo o confirmar por WhatsApp: 66.7% de devolución histórica.",
     },
     {
-        "order_id": "99439756",
+        "order_id": "DEMO-1002",
         "status": "NOVEDAD",
         "city": "CALI",
         "carrier": "VELOCES",
-        "phone_masked": "314***1468",
+        "phone_masked": "•••• ••02",
         "total": 99900,
         "fingerprint": {
             "buyer_type": "Esporádico",
@@ -36,11 +36,11 @@ DEMO_PRE_DISPATCH = [
         "recommendation": "Bloquear COD puro: 100% de devolución histórica + zona de alto riesgo.",
     },
     {
-        "order_id": "99311863",
+        "order_id": "DEMO-1003",
         "status": "ENTREGADO",
         "city": "BOGOTA",
         "carrier": "VELOCES",
-        "phone_masked": "313***4891",
+        "phone_masked": "•••• ••03",
         "total": 99900,
         "fingerprint": {
             "buyer_type": "Esporádico",
@@ -53,11 +53,11 @@ DEMO_PRE_DISPATCH = [
         "recommendation": "Despacho directo COD con Veloces (mayor tasa de entrega en Bogotá).",
     },
     {
-        "order_id": "98480118",
+        "order_id": "DEMO-1004",
         "status": "ENTREGADO",
         "city": "BUCARAMANGA",
         "carrier": "INTERRAPIDISIMO",
-        "phone_masked": "313***1547",
+        "phone_masked": "•••• ••04",
         "total": 139900,
         "fingerprint": {
             "buyer_type": "Ocasional",
@@ -135,3 +135,47 @@ DEMO_STOCK_COMBOS = [
         "status": "CRITICAL",
     },
 ]
+
+
+def demo_tower_orders() -> list[dict]:
+    """Pedidos ficticios (semilla fija) para la Torre de entregas en modo demo."""
+    import random
+    from datetime import date, timedelta
+
+    rng = random.Random(2026)
+    plan = [
+        # (ciudad, transportadora, entregados, devueltos)
+        ("BOGOTA", "VELOCES", 12, 3), ("BOGOTA", "ENVIA", 10, 11), ("MEDELLIN", "INTERRAPIDISIMO", 12, 5),
+        ("MEDELLIN", "VELOCES", 4, 5), ("CALI", "VELOCES", 5, 2), ("CALI", "ENVIA", 3, 7),
+        ("BARRANQUILLA", "INTERRAPIDISIMO", 9, 6), ("BUCARAMANGA", "COORDINADORA", 5, 4), ("PEREIRA", "ENVIA", 6, 3),
+    ]
+    orders, n = [], 1000
+    today = date.today()
+    for city, carrier, ok, ko in plan:
+        for status, count in (("ENTREGADO", ok), ("DEVOLUCION", ko)):
+            for _ in range(count):
+                n += 1
+                orders.append({"order_id": f"DEMO-{n}", "status": status, "city": city, "shipping_company": carrier,
+                               "total": rng.choice([89900, 99900, 129900, 159900]),
+                               "created_at": (today - timedelta(days=rng.randint(12, 85))).isoformat() + "T10:00:00"})
+    open_orders = [
+        ("RECLAME EN OFICINA", "CALI", "ENVIA", 6), ("RECLAME EN OFICINA", "MONTERIA", "INTERRAPIDISIMO", 9),
+        ("RECLAME EN OFICINA", "VILLAVICENCIO", "INTERRAPIDISIMO", 5), ("INTENTO DE ENTREGA", "SOACHA", "ENVIA", 7),
+        ("NOVEDAD", "MEDELLIN", "VELOCES", 8), ("EN BODEGA TRANSPORTADORA", "PASTO", "INTERRAPIDISIMO", 14),
+        ("DESPACHADA", "NEIVA", "COORDINADORA", 9), ("PENDIENTE", "BOGOTA", "VELOCES", 2),
+        ("EN TRANSITO", "BOGOTA", "VELOCES", 2), ("EN TRANSITO", "CARTAGENA", "INTERRAPIDISIMO", 3),
+    ]
+    for status, city, carrier, age in open_orders:
+        n += 1
+        orders.append({"order_id": f"DEMO-{n}", "status": status, "city": city, "shipping_company": carrier,
+                       "total": rng.choice([99900, 129900, 159900]),
+                       "created_at": (today - timedelta(days=age)).isoformat() + "T10:00:00"})
+    return orders
+
+
+DEMO_TOWER_IMPACT = {
+    "since": "ejemplo", "tracked": 24,
+    "all": {"delivered": 14, "returned": 7, "open": 3, "rate": 66.7},
+    "contacted": {"delivered": 11, "returned": 3, "open": 1, "rate": 78.6},
+    "not_contacted": {"delivered": 3, "returned": 4, "open": 2, "rate": 42.9},
+}

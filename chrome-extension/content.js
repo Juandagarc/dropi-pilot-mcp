@@ -63,14 +63,30 @@
     };
   }
 
+  // La Cuenta Real de DropiPilot exige la clave de acceso del dueño de la tienda.
+  function getAccessKey() {
+    return new Promise((resolve) => {
+      chrome.storage.local.get("dropipilotKey", (data) => {
+        if (data && data.dropipilotKey) return resolve(data.dropipilotKey);
+        const key = (window.prompt("Clave de acceso de DropiPilot (solo se pide una vez):") || "").trim();
+        if (key) chrome.storage.local.set({ dropipilotKey: key });
+        resolve(key || null);
+      });
+    });
+  }
+
   async function checkPhone(phone) {
     if (cache.has(phone)) return cache.get(phone);
-    const p = fetch(API_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ phone }),
-    })
-      .then((r) => r.json())
+    const p = getAccessKey()
+      .then((key) => key ? fetch(API_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-DropiPilot-Key": key },
+        body: JSON.stringify({ phone }),
+      }) : null)
+      .then((r) => {
+        if (r && r.status === 401) chrome.storage.local.remove("dropipilotKey");
+        return r && r.ok ? r.json() : null;
+      })
       .catch(() => null);
     cache.set(phone, p);
     return p;

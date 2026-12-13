@@ -1,8 +1,9 @@
 import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { BookOpen, Bot, Check, ClipboardList, Copy, Lock, Map as MapIcon, Package, Rocket, ShieldCheck, TrendingUp, Unlock, Volume2 } from 'lucide-react';
+import { BookOpen, Bot, Check, ClipboardList, Copy, Lock, Map as MapIcon, Package, Rocket, ShieldCheck, TrendingUp, Truck, Volume2 } from 'lucide-react';
 const MapExplorer = lazy(() => import('./MapExplorer'));
+const DeliveryTower = lazy(() => import('./DeliveryTower'));
 
-type Tab = 'pilar0' | 'orders' | 'freight-map' | 'pilar1' | 'pilar2' | 'pilar3' | 'pilar4' | 'pilar5';
+type Tab = 'tower' | 'pilar0' | 'orders' | 'freight-map' | 'pilar1' | 'pilar2' | 'pilar3' | 'pilar4' | 'pilar5';
 
 interface PreDispatchItem {
   order_id: string;
@@ -126,7 +127,7 @@ function ProductImage({ product, alt, size = 40, imageStyle = {} }: {
 const TOOL_DEFAULTS: Record<string, string> = {
   list_orders: '{\n  "from": "2026-12-01",\n  "until": "2026-12-07",\n  "start": 0,\n  "result_number": 20\n}',
   get_order: '{\n  "id": "99758305"\n}',
-  get_customer_fingerprint_profile: '{\n  "phone": "3124840195"\n}',
+  get_customer_fingerprint_profile: '{\n  "phone": "3000000000"\n}',
   quote_shipping: '{\n  "city_id": 11001,\n  "with_collection": true,\n  "products": [{ "id": 123456, "quantity": 1 }]\n}',
   search_cities: '{\n  "name": "Medellín"\n}',
   list_products: '{}',
@@ -134,11 +135,10 @@ const TOOL_DEFAULTS: Record<string, string> = {
   list_departments: '{}',
   list_statuses: '{}',
   list_categories: '{}',
-  create_order: '{\n  "name": "Camila",\n  "surname": "Gómez",\n  "phone": "3001234567",\n  "dir": "Cra 15 # 45-20",\n  "city": "BOGOTA",\n  "state": "BOGOTA D.C.",\n  "payment_method": "COD",\n  "products": [{ "id": 123456, "quantity": 1, "price": 99900 }]\n}',
 };
 
 export default function App() {
-  const [tab, setTab] = useState<Tab>('pilar0');
+  const [tab, setTab] = useState<Tab>('tower');
   const [showLanding, setShowLanding] = useState(false);
   const [copilotPrompt, setCopilotPrompt] = useState('');
   const [copilotLoading, setCopilotLoading] = useState(false);
@@ -148,11 +148,14 @@ export default function App() {
   const [resolvedLeaks, setResolvedLeaks] = useState<Record<string, boolean>>({});
   const [speaking, setSpeaking] = useState(false);
   const [copiedMeta, setCopiedMeta] = useState(false);
-  const [readOnlyLock, setReadOnlyLock] = useState(true);
   const [demoMode, setDemoMode] = useState(true);
   const [exchanging, setExchanging] = useState(false);
   const [token, setToken] = useState('');
   const [connected, setConnected] = useState(false);
+  const [authenticated, setAuthenticated] = useState(false);
+  const [showAccess, setShowAccess] = useState(false);
+  const [accessKey, setAccessKey] = useState('');
+  const [accessError, setAccessError] = useState('');
 
   const [preDispatch, setPreDispatch] = useState<PreDispatchItem[]>([]);
   const [preDispatchMode, setPreDispatchMode] = useState('loading');
@@ -330,10 +333,10 @@ export default function App() {
       fetch('/api/health')
         .then((r) => r.json())
         .then((h) => {
-          if (h.connected) {
-            setConnected(true);
+          setConnected(Boolean(h.connected));
+          setAuthenticated(Boolean(h.authenticated));
+          if (h.connected && h.authenticated) {
             setDemoMode(false);
-            if (typeof h.read_only_lock === 'boolean') setReadOnlyLock(h.read_only_lock);
           } else {
             setShowLanding(true);
           }
@@ -348,7 +351,29 @@ export default function App() {
     }
   }, [demoMode]);
 
+  const submitAccessKey = async () => {
+    setAccessError('');
+    const res = await fetch('/api/session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: accessKey }),
+    }).catch(() => null);
+    if (res?.ok) {
+      setAuthenticated(true);
+      setShowAccess(false);
+      setShowLanding(false);
+      setAccessKey('');
+      const h = await fetch('/api/health').then((r) => r.json()).catch(() => ({}));
+      setConnected(Boolean(h.connected));
+      setDemoMode(false);
+    } else {
+      const data = await res?.json().catch(() => ({}));
+      setAccessError(data?.detail || 'No se pudo validar la clave.');
+    }
+  };
+
   const loginWithDropi = async () => {
+    if (!authenticated) { setShowLanding(false); setShowAccess(true); return; }
     const redirectUri = `${window.location.origin}/`;
     const res = await fetch(`/api/auth/pkce-url?redirect_uri=${encodeURIComponent(redirectUri)}`);
     const data = await res.json();
@@ -357,16 +382,6 @@ export default function App() {
       sessionStorage.setItem('dropi_client_id', data.client_id);
       window.location.href = data.authorize_url;
     }
-  };
-
-  const toggleLock = async () => {
-    const next = !readOnlyLock;
-    setReadOnlyLock(next);
-    await fetch('/api/security/read-only', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled: next }),
-    }).catch(() => {});
   };
 
   const connectToken = async () => {
@@ -432,17 +447,18 @@ export default function App() {
             </div>
           </div>
           <p style={{ fontSize: 15, color: '#334155', lineHeight: 1.6 }}>
-            Tu copiloto conectado al <strong>MCP oficial de Dropi</strong> para revisar pedidos antes de despachar,
-            estimar la rentabilidad con tus costos y automatizar alertas por Webhook.
+            Más pedidos <strong>entregados</strong>, menos devoluciones. DropiPilot lee tu cuenta con el <strong>MCP oficial de Dropi</strong>
+            y Claude te dice qué hacer hoy para salvar los pedidos que se van a devolver.
           </p>
           <ul style={{ fontSize: 14, color: '#0F172A', lineHeight: 1.7, paddingLeft: 20, marginBottom: 20 }}>
-            <li><strong>Antes de despachar:</strong> consulta el historial Dropi y detecta pedidos que conviene confirmar.</li>
-            <li><strong>Rentabilidad estimada &amp; pedidos:</strong> revisa entregas, devoluciones y costos editables.</li>
-            <li><strong>Webhooks &amp; MCP Wrapper:</strong> conecta Claude, Cursor o n8n con tu cuenta en segundos.</li>
+            <li><strong>Torre de entregas:</strong> pedidos en oficina, con novedad o quietos, ordenados por urgencia y con el mensaje listo para el cliente.</li>
+            <li><strong>Transportadora por ciudad:</strong> cuál entrega más en cada ciudad, según tus propios pedidos.</li>
+            <li><strong>Antes de despachar:</strong> historial de entregas del comprador en Dropi antes de generar la guía.</li>
+            <li><strong>Seguro:</strong> solo lectura, nunca crea pedidos y oculta los datos de tus compradores.</li>
           </ul>
           <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
             <button type="button" onClick={loginWithDropi} style={cartoonBtn(DROPI_ORANGE, '#FFFFFF')}>
-              Iniciar sesión con Dropi (OAuth2)
+              Entrar a la Cuenta Real
             </button>
             <button type="button" onClick={() => { setShowLanding(false); setDemoMode(true); }} style={cartoonBtn('#FDE047', INK)}>
               Probar Modo Demo
@@ -487,7 +503,7 @@ export default function App() {
               </span>
             </div>
             <p style={{ margin: '4px 0 0', fontSize: 13, fontWeight: 700, color: '#FFF7ED' }}>
-              Copiloto Operativo, Antifraude y Financiero Open-Source para Dropi
+              Más pedidos entregados con el MCP de Dropi y Claude
             </p>
           </div>
         </div>
@@ -499,27 +515,42 @@ export default function App() {
           <button type="button" onClick={loginWithDropi} style={cartoonBtn(connected ? '#22C55E' : '#FFFFFF', INK)}>
             {exchanging ? 'Conectando...' : connected ? 'Dropi Conectado ✓' : 'Conectar con Dropi MCP'}
           </button>
-          <button type="button" onClick={() => setDemoMode(!demoMode)} style={cartoonBtn(demoMode ? '#38BDF8' : '#E2E8F0', INK)}>
+          <button type="button" onClick={() => { if (demoMode && !authenticated) { setShowAccess(true); return; } setDemoMode(!demoMode); }} style={cartoonBtn(demoMode ? '#38BDF8' : '#E2E8F0', INK)}>
             {demoMode ? 'Modo Demo' : 'Cuenta Real'}
           </button>
-          <button type="button" onClick={toggleLock} style={cartoonBtn(readOnlyLock ? '#4ADE80' : '#FCA5A5', INK)}>
-            {readOnlyLock ? <Lock size={15} /> : <Unlock size={15} />}
-            {readOnlyLock ? 'Read-Only: ON' : 'Read-Only: OFF'}
-          </button>
+          <span title="DropiPilot solo consulta Dropi. Los pedidos los crea una persona en Dropi." style={{ ...cartoonBtn('#4ADE80', INK), cursor: 'default' }}>
+            <Lock size={15} /> Solo lectura · no crea pedidos
+          </span>
         </div>
       </header>
+
+      {showAccess && (
+        <form
+          onSubmit={(e) => { e.preventDefault(); void submitAccessKey(); }}
+          style={{ ...cartoonCard, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginBottom: 18 }}
+        >
+          <Lock size={18} />
+          <strong>Cuenta Real</strong>
+          <span style={{ fontSize: 13, color: '#475569' }}>Solo el dueño de la tienda entra con su clave. El modo demo es público y usa datos ficticios.</span>
+          <input type="password" autoFocus value={accessKey} onChange={(e) => setAccessKey(e.target.value)} placeholder="Clave de acceso" aria-label="Clave de acceso" style={{ padding: '8px 10px', borderRadius: 10, border: `2px solid ${INK}`, fontWeight: 700 }} />
+          <button type="submit" disabled={!accessKey.trim()} style={cartoonBtn(DROPI_ORANGE, '#FFFFFF')}>Entrar</button>
+          <button type="button" onClick={() => { setShowAccess(false); setAccessError(''); }} style={cartoonBtn('#FFFFFF', INK)}>Cancelar</button>
+          {accessError && <span role="alert" style={{ color: '#B91C1C', fontSize: 13, fontWeight: 700 }}>{accessError}</span>}
+        </form>
+      )}
 
       {/* Cartoon Pill Tabs */}
       <nav style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 22 }}>
         {[
-          ['pilar0', '0. Copiloto IA (En Vivo)', Bot],
-          ['orders', 'Pedidos (Contraentrega)', ClipboardList],
-          ['freight-map', 'Mapa de Fletes', MapIcon],
-          ['pilar1', '1. Configuración & Webhooks', ShieldCheck],
-          ['pilar2', '2. Antes de despachar', ShieldCheck],
-          ['pilar3', '3. Rentabilidad estimada', TrendingUp],
-          ['pilar4', '4. Stock & Combos', Package],
-          ['pilar5', '5. Swagger Live', BookOpen],
+          ['tower', 'Torre de entregas', Truck],
+          ['pilar2', 'Antes de despachar', ShieldCheck],
+          ['orders', 'Pedidos', ClipboardList],
+          ['freight-map', 'Mapa de fletes', MapIcon],
+          ['pilar3', 'Rentabilidad', TrendingUp],
+          ['pilar0', 'Copiloto', Bot],
+          ['pilar4', 'Catálogo y combos', Package],
+          ['pilar1', 'Webhooks', ShieldCheck],
+          ['pilar5', 'Dev Hub MCP', BookOpen],
         ].map(([id, label, Icon]: any) => {
           const active = tab === id;
           if (showLanding) {
@@ -536,17 +567,18 @@ export default function App() {
             </div>
           </div>
           <p style={{ fontSize: 15, color: '#334155', lineHeight: 1.6 }}>
-            Tu copiloto conectado al <strong>MCP oficial de Dropi</strong> para revisar pedidos antes de despachar,
-            estimar la rentabilidad con tus costos y automatizar alertas por Webhook.
+            Más pedidos <strong>entregados</strong>, menos devoluciones. DropiPilot lee tu cuenta con el <strong>MCP oficial de Dropi</strong>
+            y Claude te dice qué hacer hoy para salvar los pedidos que se van a devolver.
           </p>
           <ul style={{ fontSize: 14, color: '#0F172A', lineHeight: 1.7, paddingLeft: 20, marginBottom: 20 }}>
-            <li><strong>Antes de despachar:</strong> consulta el historial Dropi y detecta pedidos que conviene confirmar.</li>
-            <li><strong>Rentabilidad estimada &amp; pedidos:</strong> revisa entregas, devoluciones y costos editables.</li>
-            <li><strong>Webhooks &amp; MCP Wrapper:</strong> conecta Claude, Cursor o n8n con tu cuenta en segundos.</li>
+            <li><strong>Torre de entregas:</strong> pedidos en oficina, con novedad o quietos, ordenados por urgencia y con el mensaje listo para el cliente.</li>
+            <li><strong>Transportadora por ciudad:</strong> cuál entrega más en cada ciudad, según tus propios pedidos.</li>
+            <li><strong>Antes de despachar:</strong> historial de entregas del comprador en Dropi antes de generar la guía.</li>
+            <li><strong>Seguro:</strong> solo lectura, nunca crea pedidos y oculta los datos de tus compradores.</li>
           </ul>
           <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
             <button type="button" onClick={loginWithDropi} style={cartoonBtn(DROPI_ORANGE, '#FFFFFF')}>
-              Iniciar sesión con Dropi (OAuth2)
+              Entrar a la Cuenta Real
             </button>
             <button type="button" onClick={() => { setShowLanding(false); setDemoMode(true); }} style={cartoonBtn('#FDE047', INK)}>
               Probar Modo Demo
@@ -572,6 +604,8 @@ export default function App() {
           );
         })}
       </nav>
+
+      {tab === 'tower' && <Suspense fallback={<div style={{ padding: 24, color: '#64748B' }}>Cargando Torre de entregas…</div>}><DeliveryTower demo={demoMode} /></Suspense>}
 
       {tab === 'freight-map' && <Suspense fallback={<div style={{ padding: 24, color: '#64748B' }}>Cargando mapa de fletes…</div>}><MapExplorer demo={demoMode} /></Suspense>}
 
@@ -602,7 +636,7 @@ export default function App() {
                 'Audita mis pedidos pendientes hoy',
                 '¿Qué ciudad me está haciendo perder plata?',
                 'Estima la rentabilidad de mis pedidos este año',
-                'Intenta despachar al comprador 3124840195',
+                'Revisa el historial del comprador 3000000000',
               ].map((preset) => (
                 <button
                   key={preset}
@@ -631,7 +665,7 @@ export default function App() {
               <input
                 value={copilotPrompt}
                 onChange={(e) => setCopilotPrompt(e.target.value)}
-                placeholder="Pregúntale algo al Copiloto (ej. Intenta despachar al 3124840195)..."
+                placeholder="Pregúntale algo al Copiloto (ej. Revisa el comprador 3000000000)..."
                 style={{ flex: 1, minWidth: 240, padding: '10px 14px', borderRadius: 12, border: `2.5px solid ${INK}`, background: '#FFF8EE', fontWeight: 600 }}
               />
               <button
@@ -790,17 +824,18 @@ export default function App() {
             </div>
           </div>
           <p style={{ fontSize: 15, color: '#334155', lineHeight: 1.6 }}>
-            Tu copiloto conectado al <strong>MCP oficial de Dropi</strong> para revisar pedidos antes de despachar,
-            estimar la rentabilidad con tus costos y automatizar alertas por Webhook.
+            Más pedidos <strong>entregados</strong>, menos devoluciones. DropiPilot lee tu cuenta con el <strong>MCP oficial de Dropi</strong>
+            y Claude te dice qué hacer hoy para salvar los pedidos que se van a devolver.
           </p>
           <ul style={{ fontSize: 14, color: '#0F172A', lineHeight: 1.7, paddingLeft: 20, marginBottom: 20 }}>
-            <li><strong>Antes de despachar:</strong> consulta el historial Dropi y detecta pedidos que conviene confirmar.</li>
-            <li><strong>Rentabilidad estimada &amp; pedidos:</strong> revisa entregas, devoluciones y costos editables.</li>
-            <li><strong>Webhooks &amp; MCP Wrapper:</strong> conecta Claude, Cursor o n8n con tu cuenta en segundos.</li>
+            <li><strong>Torre de entregas:</strong> pedidos en oficina, con novedad o quietos, ordenados por urgencia y con el mensaje listo para el cliente.</li>
+            <li><strong>Transportadora por ciudad:</strong> cuál entrega más en cada ciudad, según tus propios pedidos.</li>
+            <li><strong>Antes de despachar:</strong> historial de entregas del comprador en Dropi antes de generar la guía.</li>
+            <li><strong>Seguro:</strong> solo lectura, nunca crea pedidos y oculta los datos de tus compradores.</li>
           </ul>
           <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
             <button type="button" onClick={loginWithDropi} style={cartoonBtn(DROPI_ORANGE, '#FFFFFF')}>
-              Iniciar sesión con Dropi (OAuth2)
+              Entrar a la Cuenta Real
             </button>
             <button type="button" onClick={() => { setShowLanding(false); setDemoMode(true); }} style={cartoonBtn('#FDE047', INK)}>
               Probar Modo Demo
@@ -900,18 +935,7 @@ export default function App() {
                     <div style={{ fontSize: 13, marginTop: 4 }}>📞 {selectedOrder.order.customer?.phone || '—'}</div>
                     <div style={{ fontSize: 13, marginTop: 2 }}>📍 {selectedOrder.order.customer?.address || '—'}</div>
                     <div style={{ fontSize: 13, fontWeight: 700, marginTop: 2 }}>🏙️ {selectedOrder.order.customer?.city || '—'}</div>
-                    {selectedOrder.order.customer?.phone && (
-                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
-                        <a
-                          href={`https://wa.me/57${selectedOrder.order.customer.phone}?text=${encodeURIComponent(`Hola ${selectedOrder.order.customer.name || ''}, te escribimos sobre tu pedido #${selectedOrder.order_id} en ${selectedOrder.order.customer.city || ''}.`)}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          style={{ ...cartoonBtn('#4ADE80', INK), textDecoration: 'none' }}
-                        >
-                          WhatsApp Cliente
-                        </a>
-                      </div>
-                    )}
+                    <div style={{ fontSize: 11, color: '#64748B', marginTop: 8 }}>Datos del comprador ocultos. Para contactarlo, abre el pedido en Dropi.</div>
                   </div>
 
                   <div style={{ padding: 14, borderRadius: 14, background: '#FFF8EE', border: `2px solid ${INK}` }}>
@@ -1620,7 +1644,6 @@ export default function App() {
           list_departments: 'Lista departamentos/estados soportados.',
           list_statuses: 'Catálogo oficial de estados de pedido.',
           list_categories: 'Lista las categorías de productos en Dropi.',
-          create_order: '🔒 Escritura real: bloqueada si Read-Only Lock está activo.',
         };
 
         // Parse tabular TOON `items[N]{col1,col2,...}:` into table if possible
@@ -1666,7 +1689,7 @@ export default function App() {
               <strong>Endpoint MCP Wrapper (Claude / Cursor / ChatGPT):</strong>{' '}
               <code>{`${window.location.origin}/mcp`}</code>
               <div style={{ marginTop: 4, color: '#475569', fontSize: 12 }}>
-                Expone las 4 Super-Tools (<code>safe_create_order</code>, <code>analyze_real_pnl</code>, <code>pre_dispatch_audit</code>, <code>carrier_city_blacklist</code>) + proxy seguro a las 11 herramientas de Dropi.
+                Expone 4 herramientas propias (<code>check_buyer_before_order</code>, <code>analyze_real_pnl</code>, <code>pre_dispatch_audit</code>, <code>carrier_city_blacklist</code>) y las herramientas de lectura de Dropi, con los datos de compradores ocultos. Requiere la clave de acceso (cabecera <code>Authorization: Bearer</code>). Nunca crea pedidos.
               </div>
             </div>
 

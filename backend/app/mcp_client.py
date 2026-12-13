@@ -24,6 +24,13 @@ STATIC_RESOURCES = (
     "dropi://products/categories",
 )
 
+# Herramientas de solo lectura del MCP oficial de Dropi que DropiPilot puede usar.
+READ_ONLY_TOOLS = frozenset({
+    "list_orders", "get_order", "get_customer_fingerprint_profile", "quote_shipping",
+    "search_cities", "list_products", "get_product", "list_carriers", "list_departments",
+    "list_statuses", "list_categories",
+})
+
 _AUTH_FAILURE_MARKERS = (
     "token has been revoked", "token revoked", "invalid token", "expired token", "token expired",
     "invalid_grant", "unauthorized", "sesion mcp no valida", "sesión mcp no válida",
@@ -324,10 +331,11 @@ class DropiMcpClient:
         *,
         confirm_write: bool = False,
     ) -> dict[str, Any]:
-        if name == "create_order" and (self.read_only_lock and not confirm_write):
+        if name not in READ_ONLY_TOOLS:
+            # DropiPilot es de solo lectura: nunca crea, edita ni cancela pedidos en Dropi.
+            # Un pedido real solo lo crea una persona desde Dropi, después de revisarlo.
             raise PermissionError(
-                "Escudo Read-Only activo: `create_order` bloqueado. "
-                "Desactiva el bloqueo o envía confirmación humana explícita."
+                f"`{name}` no está permitido: DropiPilot solo consulta Dropi y nunca crea pedidos."
             )
         await self.sync_access_token()
         if not self.access_token:
