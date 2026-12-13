@@ -14,6 +14,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY backend/app ./app
 COPY backend/data ./data
 COPY backend/data ./seed-data
+COPY skills ./skills
 COPY --from=frontend-builder /app/frontend/dist ./static
 COPY docker/entrypoint.sh ./entrypoint.sh
 RUN chmod +x ./entrypoint.sh

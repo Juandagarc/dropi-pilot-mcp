@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import delivery_tower
+from app import claude_plan, delivery_tower
 from app.demo_data import DEMO_PNL, DEMO_PRE_DISPATCH, DEMO_STOCK_COMBOS, DEMO_TOWER_IMPACT, demo_tower_orders
 from app.mcp_client import (
     DROPI_MCP_URL,
@@ -74,7 +74,7 @@ async def prevent_stale_spa_shell(request: Request, call_next):
 # DROPIPILOT_ACCESS_KEY (cookie de sesión, cabecera X-DropiPilot-Key o Bearer).
 _SESSION_COOKIE = "dropipilot_session"
 _PUBLIC_API_PATHS = {"/api/health", "/api/session", "/api/session/logout", "/api/resources"}
-_PUBLIC_API_PREFIXES = ("/api/map/geometry/",)
+_PUBLIC_API_PREFIXES = ("/api/map/geometry/", "/api/skill/")
 _DEMO_CAPABLE_PREFIXES = (
     "/api/orders", "/api/pilar2/pre-dispatch", "/api/pilar3/pnl", "/api/opportunities",
     "/api/map/catalog", "/api/map/history", "/api/pilar4/stock-combos", "/api/audit/leaks",
@@ -1253,11 +1253,11 @@ async def get_delivery_tower(demo: bool = True, days: int = 90) -> dict[str, Any
     if demo:
         tower = delivery_tower.build_tower(demo_tower_orders())
         tower["impact"] = DEMO_TOWER_IMPACT
-        return {"mode": "demo", "warning": "Datos ficticios de demostración.", **tower}
+        return _with_claude_handoff({"mode": "demo", "warning": "Datos ficticios de demostración.", **tower})
     days = max(30, min(180, days))
     cache = _STATE.get("tower_cache")
     if cache and cache["days"] == days and cache["expires_at"] > time.monotonic():
-        return cache["data"]
+        return _with_claude_handoff(cache["data"])
     until_d = date.today()
     listing = await list_all_orders(demo=False, from_date=until_d - timedelta(days=days - 1), until_date=until_d)
     if listing.get("mode") in ("disconnected", "error"):
@@ -1267,19 +1267,27 @@ async def get_delivery_tower(demo: bool = True, days: int = 90) -> dict[str, Any
     data = {"mode": listing.get("mode"), "warning": listing.get("warning"), "days": days,
             "generated_at": datetime.now(timezone.utc).isoformat(), **tower}
     _STATE["tower_cache"] = {"days": days, "expires_at": time.monotonic() + 180, "data": data}
-    return data
+    return _with_claude_handoff(data)
+
+
+def _with_claude_handoff(tower: dict[str, Any]) -> dict[str, Any]:
+    """Texto listo para pegar en el Claude del usuario (sin datos de compradores)."""
+    out = dict(tower)
+    out["claude_api"] = claude_plan.api_enabled()
+    out["claude_handoff"] = claude_plan.handoff_text(tower) if tower.get("kpis") else None
+    return out
 
 
 @app.get("/api/delivery-tower/plan")
 async def get_delivery_plan(demo: bool = True) -> dict[str, Any]:
     """Plan del día escrito por Claude a partir de la Torre de entregas (sin datos de compradores)."""
-    from app import claude_plan
-
     cache_key = "demo" if demo else "live"
     cache = _STATE.setdefault("plan_cache", {}).get(cache_key)
     ttl = 6 * 3600 if demo else 600
     if cache and cache["expires_at"] > time.monotonic():
         return {**cache["data"], "cached": True}
+    if not claude_plan.api_enabled():
+        raise HTTPException(409, "Este servidor no genera planes. Usa «Llévalo a tu Claude».")
     tower = await get_delivery_tower(demo=demo)
     if not tower.get("kpis"):
         raise HTTPException(409, tower.get("warning") or "No hay datos de Dropi para armar el plan.")
@@ -1293,6 +1301,39 @@ async def get_delivery_plan(demo: bool = True) -> dict[str, Any]:
     data = {"mode": tower.get("mode"), "generated_at": datetime.now(timezone.utc).isoformat(), **result}
     _STATE["plan_cache"][cache_key] = {"expires_at": time.monotonic() + ttl, "data": data}
     return {**data, "cached": False}
+
+
+_SKILLS_DIR = next(
+    (d for d in (Path(__file__).resolve().parents[1] / "skills", Path(__file__).resolve().parents[2] / "skills") if d.is_dir()),
+    Path(__file__).resolve().parents[1] / "skills",
+)
+
+
+@app.get("/api/skill/torre-de-entregas.zip")
+async def download_skill() -> Response:
+    """Skill «Torre de entregas» para el Claude de cada usuario (carpeta con SKILL.md)."""
+    import io
+    import zipfile
+
+    folder = _SKILLS_DIR / "torre-de-entregas"
+    if not (folder / "SKILL.md").is_file():
+        raise HTTPException(404, "La skill no está disponible en este servidor.")
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
+        for path in sorted(folder.rglob("*")):
+            if path.is_file():
+                zf.write(path, f"torre-de-entregas/{path.relative_to(folder)}")
+    return Response(buffer.getvalue(), media_type="application/zip",
+                    headers={"Content-Disposition": 'attachment; filename="torre-de-entregas.zip"'})
+
+
+@app.get("/api/skill/prompt-torre-de-entregas.txt")
+async def download_skill_prompt() -> Response:
+    path = _SKILLS_DIR / "prompt-torre-de-entregas.txt"
+    if not path.is_file():
+        raise HTTPException(404, "El prompt no está disponible en este servidor.")
+    return Response(path.read_text(encoding="utf-8"), media_type="text/plain; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="prompt-torre-de-entregas.txt"'})
 
 
 @app.post("/api/delivery-tower/contacted")

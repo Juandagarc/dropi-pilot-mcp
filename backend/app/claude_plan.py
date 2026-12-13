@@ -41,8 +41,32 @@ def plan_input(tower: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def api_enabled() -> bool:
+    return bool(os.getenv("ANTHROPIC_API_KEY") or os.getenv("ANTHROPIC_AUTH_TOKEN"))
+
+
+HANDOFF_PROMPT = """Eres mi jefe de operaciones. Tengo una tienda de dropshipping contraentrega en Colombia que vende con Dropi, y mi meta es que se ENTREGUEN más pedidos (menos devoluciones).
+Abajo van los datos de mi Torre de entregas, leídos hoy del MCP oficial de Dropi. No incluyen nombres, teléfonos ni direcciones de compradores, y así debe seguir: no los pidas ni los inventes.
+
+Dame, en español de Colombia y listo para ejecutar:
+1. **Plan de hoy, por urgencia:** máximo 6 acciones numeradas. Cada una dice qué pedidos (por número), qué hacer en Dropi o con la transportadora y por qué (estado, días, valor). Primero lo que se devuelve si no actúo hoy (reclame en oficina, intento de entrega, novedad).
+2. **Mensaje de WhatsApp para cada pedido en riesgo:** uno por pedido, corto y amable, según su estado y su transportadora (por ejemplo, para "reclame en oficina", que vaya a la oficina de esa transportadora en su ciudad antes de que se devuelva). Empieza con "Hola 👋" y deja [nombre] para que yo lo complete. Sin precios inventados ni promesas que yo no pueda cumplir.
+3. **Transportadora por ciudad:** qué cambio haría en cada ciudad según mi historial real (los datos de "recomendaciones" y "efectividad_por_transportadora"). Si la muestra es pequeña, dilo.
+4. **Lo que está en juego:** una línea con cuántos entregados más y cuánta plata protejo si cumplo el plan, usando los escenarios (son estimaciones).
+
+Reglas: no inventes pedidos ni cifras que no estén en los datos. No me propongas crear pedidos: eso lo hago yo en Dropi.
+
+Datos de la Torre (JSON):
+"""
+
+
+def handoff_text(tower: dict[str, Any]) -> str:
+    data = json.dumps(plan_input(tower), ensure_ascii=False, default=str, indent=1)
+    return HANDOFF_PROMPT + data + "\n"
+
+
 async def daily_plan(tower: dict[str, Any]) -> dict[str, Any]:
-    if not (os.getenv("ANTHROPIC_API_KEY") or os.getenv("ANTHROPIC_AUTH_TOKEN")):
+    if not api_enabled():
         raise RuntimeError("Claude no está configurado en este servidor (falta ANTHROPIC_API_KEY).")
     client = anthropic.AsyncAnthropic(timeout=90.0)
     data = json.dumps(plan_input(tower), ensure_ascii=False, default=str)

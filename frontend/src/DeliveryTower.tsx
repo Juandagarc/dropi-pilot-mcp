@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Bot, Check, Copy, PackageCheck, RefreshCw, Truck } from 'lucide-react';
+import { Bot, Check, Copy, Download, ExternalLink, PackageCheck, RefreshCw, Truck } from 'lucide-react';
 
 const INK = '#0F172A';
 const ORANGE = '#FF6B00';
@@ -13,6 +13,8 @@ const pct = (n?: number | null) => (n === null || n === undefined ? '—' : `${n
 
 type Tower = {
   mode: string;
+  claude_api?: boolean;
+  claude_handoff?: string | null;
   warning?: string | null;
   kpis: null | {
     orders: number; delivered: number; returned: number; rate: number | null;
@@ -60,6 +62,7 @@ export default function DeliveryTower({ demo }: { demo: boolean }) {
   const [planLoading, setPlanLoading] = useState(false);
   const [planError, setPlanError] = useState('');
   const [copied, setCopied] = useState('');
+  const [showHandoff, setShowHandoff] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -141,14 +144,40 @@ export default function DeliveryTower({ demo }: { demo: boolean }) {
       {k && (
         <div style={card}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-            <h3 style={{ margin: 0, fontSize: 18, fontWeight: 900, display: 'flex', alignItems: 'center', gap: 8 }}><Bot size={20} /> Plan de hoy con Claude</h3>
-            <button type="button" onClick={() => void askClaude()} disabled={planLoading} style={btn(ORANGE, '#FFFFFF')}>
-              {planLoading ? 'Claude está leyendo tus pedidos…' : plan ? 'Volver a generar' : 'Generar plan con Claude'}
+            <h3 style={{ margin: 0, fontSize: 18, fontWeight: 900, display: 'flex', alignItems: 'center', gap: 8 }}><Bot size={20} /> Plan de hoy con tu Claude</h3>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button type="button" disabled={!tower?.claude_handoff} onClick={() => tower?.claude_handoff && copy('handoff', tower.claude_handoff)} style={btn(ORANGE, '#FFFFFF')}>
+                {copied === 'handoff' ? <Check size={15} /> : <Copy size={15} />} {copied === 'handoff' ? 'Copiado: pégalo en Claude' : 'Llévalo a tu Claude'}
+              </button>
+              <a href="https://claude.ai/new" target="_blank" rel="noopener noreferrer" style={{ ...btn('#FFFFFF'), textDecoration: 'none' }}>
+                <ExternalLink size={15} /> Abrir claude.ai
+              </a>
+              {tower?.claude_api && (
+                <button type="button" onClick={() => void askClaude()} disabled={planLoading} style={btn('#FFFFFF')}>
+                  {planLoading ? 'Claude está leyendo tus pedidos…' : plan ? 'Volver a generar aquí' : 'Generar aquí'}
+                </button>
+              )}
+            </div>
+          </div>
+          <p style={{ margin: '6px 0 0', fontSize: 13, color: '#334155' }}>
+            Copia el resumen de hoy con las instrucciones y pégalo en tu propio Claude: te devuelve el plan por urgencia, el WhatsApp para cada pedido según su novedad y transportadora, y la transportadora recomendada por ciudad.
+          </p>
+          <p style={{ margin: '4px 0 0', fontSize: 12, color: '#64748B' }}>
+            El texto lleva estados, ciudades, transportadoras, días, valores y números de pedido. Nunca nombres, teléfonos ni direcciones. Claude no crea pedidos ni envía mensajes: tú decides.
+          </p>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12, alignItems: 'center' }}>
+            <a href="/api/skill/torre-de-entregas.zip" download style={{ ...btn('#FDE047'), textDecoration: 'none' }}><Download size={15} /> Skill «Torre de entregas» para Claude</a>
+            <a href="/api/skill/prompt-torre-de-entregas.txt" download style={{ ...btn('#FFFFFF'), textDecoration: 'none' }}><Download size={15} /> Prompt para Claude con el conector de Dropi</a>
+            <button type="button" onClick={() => setShowHandoff(!showHandoff)} disabled={!tower?.claude_handoff} style={{ ...btn('#FFFFFF'), boxShadow: 'none' }}>
+              {showHandoff ? 'Ocultar texto' : 'Ver el texto que se copia'}
             </button>
           </div>
-          <p style={{ margin: '6px 0 0', fontSize: 12, color: '#64748B' }}>
-            Claude recibe estados, ciudades, transportadoras, días y valores. Nunca nombres, teléfonos ni direcciones. No crea pedidos ni envía mensajes: tú decides.
+          <p style={{ margin: '8px 0 0', fontSize: 12, color: '#64748B' }}>
+            Con la skill y el conector oficial de Dropi (mcp.dropi.co), tu Claude lee los pedidos por su cuenta, arma la Torre y lleva el registro de contactados.
           </p>
+          {showHandoff && tower?.claude_handoff && (
+            <pre style={{ marginTop: 12, maxHeight: 260, overflow: 'auto', whiteSpace: 'pre-wrap', fontSize: 11, padding: 12, borderRadius: 12, background: '#F8FAFC', border: `2px solid ${INK}` }}>{tower.claude_handoff}</pre>
+          )}
           {planError && <p role="alert" style={{ color: '#B91C1C', fontWeight: 700, fontSize: 13 }}>{planError}</p>}
           {plan && (
             <div style={{ marginTop: 12, padding: 16, borderRadius: 14, background: '#FFF8EE', border: `2px solid ${INK}` }}>

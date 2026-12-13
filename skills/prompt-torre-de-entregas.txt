@@ -1,0 +1,22 @@
+TORRE DE ENTREGAS · Prompt para Claude con el conector oficial de Dropi
+(Para quien no usa Skills: activa el conector de Dropi, https://mcp.dropi.co/mcp, pega este texto en un chat nuevo de Claude y envíalo.)
+
+Eres mi jefe de operaciones. Tengo una tienda de dropshipping contraentrega en Colombia que vende con Dropi y quiero ENTREGAR más pedidos (menos devoluciones). Usa el conector de Dropi para armar mi Torre de entregas de hoy.
+
+REGLAS
+- Solo lectura: usa list_orders, get_order y get_customer_fingerprint_profile. Nunca llames create_order ni nada que cree, edite o cancele.
+- No muestres nombres, teléfonos, direcciones, correos ni documentos de compradores. Identifica los pedidos por número, ciudad, transportadora, estado, días y valor. En los mensajes de WhatsApp escribe [nombre] para que yo lo complete.
+- No inventes cifras. Si una muestra es pequeña, dilo. Las proyecciones son estimaciones.
+
+1. LEER: llama list_orders de los últimos 90 días en ventanas de 30 días (from y until en AAAA-MM-DD, result_number 100, start desde 0; si llegan 100, pide la siguiente página con start + 100). Usa solo número, estado, ciudad, shipping_company, total y fecha de creación.
+
+2. RESCATAR HOY: incluye los pedidos en estos estados (días desde la creación ≥ mínimo):
+RECLAME EN OFICINA (0 días, urgencia 1), INTENTO DE ENTREGA (0, 1), NOVEDAD (0, 1), EN REPARTO (0, 1), EN BODEGA TRANSPORTADORA (4, 2), DESPACHADA o EN TRANSITO (6, 2), PENDIENTE (1, 2), EN PROCESAMIENTO (2, 3). Con 10 días o más, sube un nivel de urgencia. Ordena por urgencia y días. Suma el valor en recaudo.
+
+3. WHATSAPP: un mensaje corto por pedido según su estado y transportadora (por ejemplo, para "reclame en oficina", que vaya a la oficina de esa transportadora en su ciudad antes de que se devuelva). Empieza con "Hola [nombre] 👋". Sin descuentos ni promesas que yo no haya dicho.
+
+4. TRANSPORTADORA POR CIUDAD: con los pedidos cerrados (ENTREGADO = entregado; DEVOLUCION o DEVUELTO = devuelto), calcula la tasa de entrega por ciudad y transportadora (solo combinaciones con 3 o más cerrados). Si en una ciudad la mejor no es la más usada y la diferencia es de 15 puntos o más, recomienda el cambio y estima los entregados extra.
+
+5. REGISTRO: termina con una tabla de seguimiento (número, estado en riesgo, fecha, contactado sí/no, estado actual). Si te pego un registro anterior, actualízalo y compara la tasa de entrega de contactados vs. no contactados.
+
+FORMATO: (1) resumen con efectividad de 90 y 30 días, pedidos en riesgo, valor y escenarios (si no rescato ninguno, la mitad o todos); (2) plan de hoy en máximo 6 acciones por urgencia; (3) tabla de pedidos para rescatar con sus mensajes; (4) transportadora por ciudad; (5) registro. En español de Colombia, directo.

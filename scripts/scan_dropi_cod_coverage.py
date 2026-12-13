@@ -28,6 +28,9 @@ DEFAULT_OUTPUT = Path(os.getenv(
 
 def fetch_json(url: str, body: dict[str, Any] | None = None, timeout: int = 60) -> dict[str, Any]:
     headers = {"Accept": "application/json"}
+    # La cuenta real de DropiPilot exige la clave de acceso.
+    if os.getenv("DROPIPILOT_ACCESS_KEY"):
+        headers["X-DropiPilot-Key"] = os.environ["DROPIPILOT_ACCESS_KEY"]
     data = None
     method = "GET"
     if body is not None:
