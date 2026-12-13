@@ -11,10 +11,21 @@ Cifras de nuestra tienda (perfumes contraentrega en Colombia), leídas del MCP d
 | 16–30 nov | 54 | 23 | 27 | 0 | 4 | 46,0 % | 0 % |
 | 1–13 dic | 26 | 9 | 3 | 0 | 14 | sin cifra (14 abiertos) | 0 % |
 
+Pauta en Meta Ads de la tienda (cuenta única, solo lectura; es contexto del pitch, la app no la integra), cruzada con los mismos tramos:
+
+| Tramo | Días con pauta | Gasto (COP) | Pedidos/día | Efectividad | Costo por pedido | Costo por entregado |
+|---|---|---|---|---|---|---|
+| 20 sep–6 oct | 12 de 16 | 597.239 | 3,3 | 55,6 % | 10.665 | 23.890 |
+| 7–31 oct | 17 (sin datos de pauta del 6 al 14 oct) | 1.165.223 (incompleto) | 3,1 | 61,0 % | no calcular | no calcular |
+| **1–15 nov (mejor momento)** | 15 de 15, continua (~77.700/día) | 1.165.829 | 7,7 | 59,4 % | 10.050 | 19.430 (−19 %) |
+| 16–30 nov | 6 de 15 días (pausada 19–20 y 24–29 nov; sin dato el 30) | 395.029 | 3,6 | 46,0 % | — | — |
+| 1–12 dic | 8 de 11 (pausas el 4, 5 y 12 dic) | 1.141.663 | 2,2 | sin cifra | no concluir | — |
+
+- Costo por entregado = gasto del tramo ÷ entregados de los pedidos creados en ese tramo.
 - Desde el 20 sep suman 329 pedidos, lo mismo que la ventana de 90 días de la app y de la Skill.
 - Volumen: 3,3 pedidos por día (20 sep–6 oct) contra 7,7 (1–15 nov), más del doble.
 - El hueco: 83 pedidos con novedad o entrega fallida (observados con el MCP de Dropi del 20 oct al 9 dic): solo el 15,4 % se entregó (12 de 78 cerrados; 66 devueltos y 5 abiertos), contra 57,3 % del total.
-- Hoy (13 dic, app y Skill coinciden): 57,3 % en 90 días; 55,0 % en los últimos 30; 20 pedidos para rescatar por $2.060.050; escenarios 44,0 / 54,0 / 64,0 %.
+- Hoy (13 dic, app y Skill coinciden; días con la pauta pausada): 57,3 % en 90 días; 55,0 % en los últimos 30; 20 pedidos para rescatar por $2.060.050; escenarios 44,0 / 54,0 / 64,0 %.
 Actualiza las cifras de "hoy" el lunes antes de grabar o subir.
 
 ## Solución
@@ -27,7 +38,7 @@ Actualiza las cifras de "hoy" el lunes antes de grabar o subir.
 ## Cuestionario (una respuesta por criterio, ≤ 800 caracteres)
 
 **1. Impacto en pedidos entregados**
-En nuestra tienda (perfumes contraentrega), antes del 20 de septiembre se cancelaban 7 de cada 10 pedidos (19 de 27). Con el método, validando con el MCP de Dropi antes del despacho, bajaron a ~20 % y, desde mediados de noviembre, a 0 %, con más del doble de pedidos por día. La efectividad pasó de 55,6 % a 61,0 % en octubre y se sostuvo en 59,4 % en la primera quincena de noviembre. En la segunda cayó a 46 %, con pedidos en oficina y novedades. De 83 pedidos con novedad o entrega fallida, solo el 15,4 % se entregó (12 de 78 cerrados). Cuando un pedido cae en novedad, casi nunca se salva: por eso la Torre los detecta a tiempo (hoy, 20 por $2.060.050) y mide contactados vs. no contactados. Más entregados también es subir en Leyendas.
+Nuestro mejor momento fue la primera quincena de noviembre: con pauta continua y validando con el MCP de Dropi antes del despacho, pasamos de 3,3 a 7,7 pedidos por día, sostuvimos 59,4 % de efectividad y el costo por pedido entregado bajó de $23.890 a $19.430 (−19 %). Los cancelados, que antes del método eran 7 de cada 10, bajaron a 11 % y luego a 0 %. Desde el 16 nov la pauta estuvo pausada varios días y bajó el volumen; esa quincena la efectividad cayó a 46 % por pedidos en oficina y novedades: de 83 con novedad, solo 15,4 % se entregó. Ese hueco ataca la Torre: hoy encontró 20 pedidos por rescatar ($2.060.050) y mide contactados vs. no contactados.
 
 **2. Problema operativo real**
 En contraentrega, una devolución cuesta dos fletes y la venta. Lo vivimos: antes se nos cancelaban 7 de cada 10 pedidos, y validando antes del despacho llegamos a 0 %. Pero en la segunda quincena de noviembre la efectividad cayó a 46 %, con pedidos en oficina y novedades. De 83 pedidos con novedad o entrega fallida, solo el 15,4 % se entregó (12 de 78 cerrados): cuando un pedido cae en novedad, casi nunca se salva. Dropi muestra el estado de cada pedido, pero hay que revisarlos uno por uno y la prioridad no se ve. DropiPilot hace esa revisión cada mañana: ordena por urgencia, propone la acción y deja listo el WhatsApp para cada cliente.
@@ -39,7 +50,7 @@ No predecimos devoluciones: rescatamos pedidos que ya están en riesgo y medimos
 Usamos solo el MCP oficial de Dropi. La app usa list_orders para la Torre, get_customer_fingerprint_profile antes de despachar, y quote_shipping, search_cities y list_products para fletes y catálogo. Claude trabaja de dos formas, siempre con el Claude del propio usuario: (1) «Llévalo a tu Claude» copia el resumen de la Torre, sin datos de compradores, con un prompt que devuelve el plan por urgencia, el WhatsApp de cada pedido y la transportadora por ciudad; (2) la Skill «Torre de entregas» hace que Claude lea list_orders con el conector de Dropi y arme todo solo. Ambas son de solo lectura y nunca llaman create_order. El código lo hicimos con Claude Code.
 
 **5. Viabilidad, claridad y demostración**
-Está en producción en dropipilot.cerebria.co, conectada a nuestra cuenta real de Dropi, y la Skill corre en Claude con el conector de Dropi: hoy ambas dieron las mismas cifras. Funciona hoy: la Torre, la transportadora por ciudad, «Llévalo a tu Claude», la Skill, el semáforo antes de despachar y el mapa de fletes. Son estimaciones los escenarios y la rentabilidad. Simulado: solo el modo demo, marcado. Honestidad: una sola tienda y muestras pequeñas; la evolución es una correlación, no un experimento. Las novedades se observaron con el MCP de Dropi desde el 20 oct y su desenlace es el estado actual de list_orders; diciembre aún no tiene cifra (14 de 26 abiertos). La medición controlada (contactados vs. no contactados) arrancó este fin de semana. No requiere clave de API.
+En producción en dropipilot.cerebria.co con nuestra cuenta real de Dropi; la Skill corre en Claude con el conector de Dropi y hoy dio las mismas cifras que la app. Funciona hoy: Torre, transportadora por ciudad, «Llévalo a tu Claude», Skill, semáforo y mapa de fletes. Simulado: solo el modo demo. Honestidad: una sola tienda y muestras pequeñas; es una correlación, no un experimento. La pauta (Meta Ads, solo como contexto) cambia el volumen; no hay datos del 6 al 14 oct. Costo por entregado = gasto del tramo ÷ entregados de los pedidos creados en él. Las cifras de hoy son de días con pauta pausada; diciembre no se usa como resultado. Las novedades se observaron con el MCP desde el 20 oct. Medición contactados vs. no contactados: desde este fin de semana.
 
 ## Video de 60 segundos (español, sin música con derechos)
 
@@ -47,9 +58,9 @@ Graba la pantalla en 1080p. Revisa que no aparezca ningún nombre, teléfono ni 
 
 | Tiempo | Toma | Voz en off |
 |---|---|---|
-| 0–6 s | Tú a cámara, o el logo sobre una caja que vuelve devuelta | "Cada devolución en contraentrega te cuesta dos fletes y la venta." |
-| 6–14 s | Gráfica simple por tramo (cancelados 70 % → 20 % → 0 %; efectividad 55,6 → 61 → 46 %), luego la Torre con "20 en riesgo hoy" | "Se nos cancelaban 7 de cada 10 pedidos; validando con el MCP de Dropi llegamos a cero. Pero a fin de noviembre la entrega cayó al 46 %. Cuando un pedido cae en novedad, casi nunca se salva: solo el 15 % se entrega. Hoy hay 20 en riesgo." |
-| 14–26 s | Bajar por la lista: Reclame en oficina, Intento de entrega, Novedad. Clic en "Copiar mensaje" | "DropiPilot lee tus pedidos con el MCP oficial de Dropi y te dice cuáles salvar primero, qué hacer y qué escribirle al cliente." |
+| 0–8 s | Gráfica por quincena con la primera de noviembre resaltada (pedidos/día 3,3 → 7,7; costo por entregado −19 %) | "En noviembre, con pauta continua, más que duplicamos los pedidos diarios con 59 % de efectividad y bajamos 19 % el costo por pedido entregado." |
+| 8–16 s | La misma gráfica: cancelados 70 % → 0 %; luego la caída a 46 % y la Torre con "20 en riesgo hoy" | "Los cancelados pasaron de 7 de cada 10 a cero. Cuando pausamos la pauta, se acumularon novedades: un pedido en novedad casi nunca se salva." |
+| 16–26 s | Bajar por la lista: Reclame en oficina, Intento de entrega, Novedad. Clic en "Copiar mensaje" | "DropiPilot lee tus pedidos con el MCP oficial de Dropi y te dice cuáles salvar primero, qué hacer y qué escribirle al cliente." |
 | 26–40 s | Clic en "Llévalo a tu Claude"; corte a claude.ai con el conector de Dropi activo, se pega y aparece el plan con los WhatsApp | "Con un clic lo llevas a tu propio Claude, o usas nuestra Skill con el conector de Dropi: plan del día y mensaje para cada cliente, sin datos de tus compradores." |
 | 40–48 s | Tarjeta "Bogotá: usa Veloces 80 % en vez de Envía 43 %" | "Y te dice qué transportadora entrega más en cada ciudad, con tus propios pedidos." |
 | 48–55 s | Marcar "Contactado"; tarjeta de medición | "Cada pedido rescatado se mide. Más entregados, más Leyendas." |
@@ -59,7 +70,7 @@ Graba la pantalla en 1080p. Revisa que no aparezca ningún nombre, teléfono ni 
 
 Antes de salir: la app abierta en la Cuenta Real (pestaña Torre de entregas) y, en otra pestaña, claude.ai de Juan con el conector de Dropi conectado y la Skill «Torre de entregas» instalada. Prueba ambas una hora antes. No compartas ninguna otra pestaña.
 
-1. **(30 s) Problema y evidencia.** "En contraentrega no gana el que más vende, gana el que más entrega. Antes del 20 de septiembre se nos cancelaban 7 de cada 10 pedidos. Validando con el MCP de Dropi antes del despacho bajamos a 20 % y luego a cero, con más del doble de pedidos por día, y subimos la efectividad de 55,6 % a 61 %. Pero en la segunda quincena de noviembre caímos al 46 %. De 83 pedidos con novedad o entrega fallida, solo se entregó el 15 %: cuando un pedido cae en novedad, casi nunca se salva. La Torre los detecta a tiempo y mide cuántos se salvan si les escribimos."
+1. **(35 s) Mejor momento y evidencia.** "En contraentrega no gana el que más vende, gana el que más entrega. En la primera quincena de noviembre, con pauta continua, más que duplicamos los pedidos diarios con 59 % de efectividad y bajamos 19 % el costo por pedido entregado. Validando con el MCP de Dropi antes del despacho, los cancelados pasaron de 7 de cada 10 a cero. Cuando pausamos la pauta, se nos acumularon pedidos en oficina y novedades y la entrega cayó al 46 %: de 83 pedidos con novedad solo se entregó el 15 %. Ese hueco lo cierra la Torre."
 2. **(50 s) Torre en vivo, cuenta real.** Abre la Torre: efectividad, pedidos en riesgo de hoy y el primer pedido "Reclame en oficina", con su acción y su mensaje. "Esto lo leyó ahora mismo el MCP de Dropi. Los datos de los compradores no salen del servidor."
 3. **(60 s) Tu Claude con la Skill.** Cambia a claude.ai y escribe: "Arma mi torre de entregas de hoy". Mientras corre: "Este es mi Claude, con el conector oficial de Dropi y nuestra Skill. Lee mis pedidos, solo lectura, nunca crea pedidos". Muestra el plan por urgencia y lee un mensaje de WhatsApp. "Cualquier dropshipper lo instala hoy, sin pagar API."
 4. **(30 s) Transportadora por ciudad.** "En Bogotá, Veloces nos entrega el 80 % y Envía el 43 %. Cambiar eso son entregados que no cuestan pauta."
