@@ -21,6 +21,7 @@ type Tower = {
     last30: { delivered: number; returned: number; rate: number | null; open: number };
     prev30: { delivered: number; returned: number; rate: number | null };
     rescue_count: number; rescue_value_cop: number;
+    rescue_by_status?: Record<string, number>; as_of?: string;
   };
   rescue: Array<{ order_id: string; status_label: string; city: string; carrier: string; total: number; age: number; priority: number; action: string; whatsapp_message: string; contacted?: boolean }>;
   carriers: Array<{ carrier: string; delivered: number; returned: number; rate: number | null }>;
@@ -122,7 +123,7 @@ export default function DeliveryTower({ demo }: { demo: boolean }) {
           <div>
             <h2 style={{ margin: 0, fontSize: 22, fontWeight: 900 }}>Torre de entregas</h2>
             <p style={{ margin: '4px 0 0', color: '#475569', fontSize: 13 }}>
-              Pedidos que hoy se pueden salvar antes de volverse devolución, con datos leídos del MCP oficial de Dropi. {tower?.mode === 'demo' ? 'Modo demo: datos ficticios.' : 'Datos de compradores ocultos.'}
+              Pedidos que hoy se pueden salvar antes de volverse devolución, con datos leídos del MCP oficial de Dropi{k?.as_of ? ` (corte ${k.as_of}, hora de Colombia)` : ''}. {tower?.mode === 'demo' ? 'Modo demo: datos ficticios.' : 'Datos de compradores ocultos.'}
             </p>
           </div>
           <button type="button" onClick={() => void load()} disabled={loading} style={btn('#FFFFFF')}>
@@ -135,8 +136,8 @@ export default function DeliveryTower({ demo }: { demo: boolean }) {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 12, marginTop: 16 }}>
             <Kpi label="Efectividad (90 días)" value={pct(k.rate)} sub={`${k.delivered} entregados · ${k.returned} devueltos`} />
             <Kpi label="Últimos 30 días" value={pct(k.last30.rate)} sub={trend === null ? 'Sin comparación' : `${trend >= 0 ? '▲' : '▼'} ${Math.abs(trend)} pts vs. 30 días anteriores · ${k.last30.open} aún abiertos`} tone={trend !== null && trend < 0 ? '#FEE2E2' : '#DCFCE7'} />
-            <Kpi label="En riesgo hoy" value={String(k.rescue_count)} sub={`${cop(k.rescue_value_cop)} en recaudo por salvar`} tone="#FEF3C7" />
-            {p && <Kpi label="Si rescatas la mitad" value={`+${p.extra_delivered_half} entregados`} sub={`${pct(p.rate_if_none)} si no haces nada → ${pct(p.rate_if_half)} (estimación)`} tone="#E0F2FE" />}
+            <Kpi label="En riesgo hoy" value={String(k.rescue_count)} sub={`${cop(k.rescue_value_cop)} en recaudo por salvar${k.rescue_by_status && Object.keys(k.rescue_by_status).length ? ` · ${Object.entries(k.rescue_by_status).map(([st, n]) => `${n} ${st.toLowerCase()}`).join(' · ')}` : ''}`} tone="#FEF3C7" />
+            {p && <Kpi label="Si rescatas la mitad" value={`+${p.extra_delivered_half} entregados`} sub={`Últimos 30 días: ${pct(p.rate_if_none)} si no haces nada → ${pct(p.rate_if_half)} (todos: ${pct(p.rate_if_all)}). Estimación.`} tone="#E0F2FE" />}
           </div>
         )}
       </div>

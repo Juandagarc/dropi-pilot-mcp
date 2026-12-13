@@ -13,10 +13,29 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
+# Reglas compartidas con la Skill «Torre de entregas» (skills/torre-de-entregas/SKILL.md): si cambian aquí, cambian allá.
+COLOMBIA = ZoneInfo("America/Bogota")
 DELIVERED = {"ENTREGADO", "ENTREGA EXITOSA"}
-RETURNED = {"DEVOLUCION", "DEVOLUCION EXITOSA", "DEVUELTO", "DEVUELTO AL REMITENTE"}
-CLOSED_OTHER = {"CANCELADO", "RECHAZADO", "ANULADO"}
+# Devuelto: cualquier estado que empiece por DEVOLUCION o DEVUELTO, y RECHAZADO (el cliente no lo recibió: se pagan
+# los dos fletes). CANCELADO y ANULADO nunca salieron: no cuentan para la efectividad.
+RETURNED_PREFIXES = ("DEVOLUCION", "DEVUELTO")
+RETURNED_EXACT = {"RECHAZADO"}
+CLOSED_OTHER = {"CANCELADO", "ANULADO"}
+
+
+def is_delivered(status: str) -> bool:
+    return status in DELIVERED
+
+
+def is_returned(status: str) -> bool:
+    return status in RETURNED_EXACT or status.startswith(RETURNED_PREFIXES)
+
+
+def today_co() -> date:
+    """Fecha de hoy en Colombia (el servidor corre en UTC; Dropi fecha los pedidos en hora de Colombia)."""
+    return datetime.now(COLOMBIA).date()
 
 # Estados abiertos que terminan en devolución si nadie actúa. (prioridad, días mínimos, acción, mensaje)
 RISK_RULES: dict[str, tuple[int, int, str, str]] = {
@@ -104,13 +123,13 @@ def mark_contacted(order_id: str, contacted: bool) -> dict[str, Any]:
         entry = watch.setdefault("orders", {}).get(str(order_id))
         if entry is None:
             raise KeyError(order_id)
-        entry["contacted_at"] = date.today().isoformat() if contacted else None
+        entry["contacted_at"] = today_co().isoformat() if contacted else None
         save_watch(watch)
         return entry
 
 
 def build_tower(orders: list[dict[str, Any]], today: date | None = None, *, track: bool = False) -> dict[str, Any]:
-    today = today or date.today()
+    today = today or today_co()
     rows = []
     for o in orders:
         rows.append({
@@ -127,13 +146,13 @@ def build_tower(orders: list[dict[str, Any]], today: date | None = None, *, trac
     # 1. Efectividad: últimos 30 días vs. 30 anteriores (por fecha del pedido, solo pedidos cerrados).
     def window(lo: int, hi: int) -> dict[str, Any]:
         sel = [r for r in rows if r["age"] is not None and lo <= r["age"] < hi]
-        d = sum(r["status"] in DELIVERED for r in sel)
-        x = sum(r["status"] in RETURNED for r in sel)
+        d = sum(is_delivered(r["status"]) for r in sel)
+        x = sum(is_returned(r["status"]) for r in sel)
         return {"orders": len(sel), "delivered": d, "returned": x, "rate": _rate(d, x),
-                "open": sum(r["status"] not in DELIVERED | RETURNED | CLOSED_OTHER for r in sel)}
+                "open": sum(not (is_delivered(r["status"]) or is_returned(r["status"]) or r["status"] in CLOSED_OTHER) for r in sel)}
 
-    total_d = sum(r["status"] in DELIVERED for r in rows)
-    total_x = sum(r["status"] in RETURNED for r in rows)
+    total_d = sum(is_delivered(r["status"]) for r in rows)
+    total_x = sum(is_returned(r["status"]) for r in rows)
 
     # 2. Pedidos para rescatar hoy.
     rescue = []
@@ -156,8 +175,8 @@ def build_tower(orders: list[dict[str, Any]], today: date | None = None, *, trac
     matrix: dict[str, dict[str, list[int]]] = defaultdict(lambda: defaultdict(lambda: [0, 0]))
     carrier_tot: dict[str, list[int]] = defaultdict(lambda: [0, 0])
     for r in rows:
-        if r["status"] in DELIVERED or r["status"] in RETURNED:
-            idx = 0 if r["status"] in DELIVERED else 1
+        if is_delivered(r["status"]) or is_returned(r["status"]):
+            idx = 0 if is_delivered(r["status"]) else 1
             matrix[r["city"]][r["carrier"]][idx] += 1
             carrier_tot[r["carrier"]][idx] += 1
     carriers = sorted(
@@ -209,33 +228,43 @@ def build_tower(orders: list[dict[str, Any]], today: date | None = None, *, trac
 
     last30, prev30 = window(0, 30), window(30, 60)
     open_value = sum(i["total"] for i in rescue)
+    by_status: dict[str, int] = defaultdict(int)
+    for item in rescue:
+        by_status[item["status_label"]] += 1
     return {
         "kpis": {
             "orders": len(rows), "delivered": total_d, "returned": total_x, "rate": _rate(total_d, total_x),
             "last30": last30, "prev30": prev30,
             "rescue_count": len(rescue), "rescue_value_cop": round(open_value),
+            "rescue_by_status": dict(sorted(by_status.items(), key=lambda kv: -kv[1])),
+            "as_of": today.isoformat(),
         },
         "rescue": rescue,
         "carriers": carriers,
         "recommendations": recommendations[:8],
-        "projection": _projection(total_d, total_x, len(rescue)),
+        "projection": _projection(last30["delivered"], last30["returned"], len(rescue)),
         "impact": impact,
     }
 
 
 def _projection(delivered: int, returned: int, at_risk: int) -> dict[str, Any] | None:
-    """Escenarios transparentes para los pedidos en riesgo de hoy (no es una predicción)."""
+    """Escenarios sobre los pedidos cerrados de los últimos 30 días (estimación, no predicción).
+
+    Sin rescate, todos los pedidos en riesgo se suman a los devueltos; con la mitad, la mitad exacta (puede ser x,5)
+    pasa a entregados; con todos, todos. «Entregados extra» muestra la mitad redondeada hacia abajo.
+    """
     if not at_risk or not (delivered + returned):
         return None
-    half = round(at_risk * 0.5)
+    half = at_risk / 2
     none_rate = _rate(delivered, returned + at_risk)
-    half_rate = _rate(delivered + half, returned + at_risk - half)
+    half_rate = _rate(delivered + half, returned + half)
     return {
+        "base": "últimos 30 días",
         "at_risk": at_risk,
         "rate_if_none": none_rate,
         "rate_if_half": half_rate,
         "rate_if_all": _rate(delivered + at_risk, returned),
-        "extra_delivered_half": half,
+        "extra_delivered_half": int(half),
         "gain_pts_half": round((half_rate or 0) - (none_rate or 0), 1),
     }
 
@@ -245,7 +274,7 @@ def summarize_watch(watch: dict[str, Any]) -> dict[str, Any]:
     for entry in watch.get("orders", {}).values():
         st = norm_status(entry.get("last_status") or entry.get("status_at_risk"))
         g = groups["contacted" if entry.get("contacted_at") else "not_contacted"]
-        g[0 if st in DELIVERED else 1 if st in RETURNED else 2] += 1
+        g[0 if is_delivered(st) else 1 if is_returned(st) else 2] += 1
     def fmt(v: list[int]) -> dict[str, Any]:
         return {"delivered": v[0], "returned": v[1], "open": v[2], "rate": _rate(v[0], v[1])}
     total = [a + b for a, b in zip(groups["contacted"], groups["not_contacted"])]

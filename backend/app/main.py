@@ -955,7 +955,7 @@ async def list_all_orders(
 ) -> dict[str, Any]:
     client: DropiMcpClient = _STATE["client"]
     await client.sync_access_token()
-    until_d = until_date or date.today()
+    until_d = until_date or delivery_tower.today_co()
     frm_d = from_date or (until_d - timedelta(days=179))
     if frm_d > until_d:
         raise HTTPException(status_code=400, detail="La fecha inicial debe ser anterior o igual a la fecha final.")
@@ -1210,11 +1210,11 @@ async def get_pre_dispatch(demo: bool = True) -> dict[str, Any]:
     if not client.access_token:
         return {"mode": "disconnected", "items": [], "warning": "Dropi no está conectado. No se muestran pedidos de demostración en la Cuenta Real."}
 
-    until = date.today().isoformat()
+    until = delivery_tower.today_co().isoformat()
     orders: list[dict[str, str]] = []
     last_error = ""
     for days_back in (14, 30):
-        frm = (date.today() - timedelta(days=days_back)).isoformat()
+        frm = (delivery_tower.today_co() - timedelta(days=days_back)).isoformat()
         try:
             res = await client.call_tool("list_orders", {"from": frm, "until": until, "start": 0, "result_number": 50})
             if res.get("result", {}).get("isError"):
@@ -1305,7 +1305,7 @@ async def get_delivery_tower(demo: bool = True, days: int = 90) -> dict[str, Any
     cache = _STATE.get("tower_cache")
     if cache and cache["days"] == days and cache["expires_at"] > time.monotonic():
         return _with_claude_handoff(cache["data"])
-    until_d = date.today()
+    until_d = delivery_tower.today_co()
     listing = await list_all_orders(demo=False, from_date=until_d - timedelta(days=days - 1), until_date=until_d)
     if listing.get("mode") in ("disconnected", "error"):
         return {"mode": listing.get("mode"), "warning": listing.get("warning"), "kpis": None, "rescue": [],
@@ -1452,7 +1452,7 @@ async def get_pnl(
         return {"mode": "disconnected", "pnl": None, "warning": "Dropi no está conectado. No se muestran cifras de demostración en Cuenta Real."}
 
     try:
-        until_d = date.fromisoformat(until_date) if until_date else date.today()
+        until_d = date.fromisoformat(until_date) if until_date else delivery_tower.today_co()
         frm_d = date.fromisoformat(from_date) if from_date else until_d.replace(day=1)
     except ValueError:
         raise HTTPException(400, "Usa fechas válidas para el periodo.") from None
@@ -1610,7 +1610,7 @@ async def get_opportunities(demo: bool = True) -> dict[str, Any]:
     if not client.access_token:
         return {"mode": "disconnected", "opportunities": [], "warning": "Conecta Dropi para consultar rutas reales."}
 
-    until_d = date.today()
+    until_d = delivery_tower.today_co()
     frm_d = until_d - timedelta(days=29)
     try:
         orders: list[dict[str, str]] = []
@@ -1888,7 +1888,7 @@ async def get_map_history(demo: bool = True, days: int = 30) -> dict[str, Any]:
     cached = _STATE["map_history_cache"].get(days)
     if cached and cached["expires_at"] > now:
         return cached["data"]
-    until_d = date.today()
+    until_d = delivery_tower.today_co()
     from_d = until_d - timedelta(days=days - 1)
     orders: list[dict[str, str]] = []
     max_orders = 10000
@@ -2217,7 +2217,7 @@ async def test_webhooks() -> dict[str, Any]:
     payload = {
         "event": "order.high_risk",
         "source": "dropi-pilot-mcp",
-        "timestamp": date.today().isoformat(),
+        "timestamp": delivery_tower.today_co().isoformat(),
         "data": {"order_id": "DEMO-1001", "city": "CIUDAD DEMO", "return_probability": 66.67, "semaphore": "RED"},
     }
     raw = _json.dumps(payload).encode()
@@ -2324,7 +2324,7 @@ async def mcp_wrapper_endpoint(body: dict[str, Any]) -> dict[str, Any]:
 @app.get("/api/audit/leaks")
 async def audit_money_leaks(demo: bool = True) -> dict[str, Any]:
     pre = await get_pre_dispatch(demo=demo)
-    pnl_res = await get_pnl(demo=demo, from_date="2026-11-01", until_date=date.today().isoformat(), ad_spend=500000)
+    pnl_res = await get_pnl(demo=demo, from_date="2026-11-01", until_date=delivery_tower.today_co().isoformat(), ad_spend=500000)
     stk_res = await get_stock_combos(demo=demo)
 
     items = pre.get("items", [])
@@ -2416,7 +2416,7 @@ async def copilot_ask(body: CopilotIn) -> dict[str, Any]:
     # 2. P&L / year / rentabilidad
     if "p&l" in q or "pnl" in q or "año" in q or "utilidad" in q or "ciudad" in q or "plata" in q:
         s1 = _time.perf_counter()
-        pnl_res = await get_pnl(demo=False, from_date="2026-01-01", until_date=date.today().isoformat(), ad_spend=500000)
+        pnl_res = await get_pnl(demo=False, from_date="2026-01-01", until_date=delivery_tower.today_co().isoformat(), ad_spend=500000)
         p = pnl_res.get("pnl", {})
         trace.append({
             "step": 1,
