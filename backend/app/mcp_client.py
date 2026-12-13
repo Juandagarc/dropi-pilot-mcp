@@ -270,7 +270,7 @@ class DropiMcpClient:
         self.access_token = token
         self.session_id = None
         self._resource_cache.clear()
-        self.last_error = None if token else "La conexión Dropi no está activa en el software privado."
+        self.last_error = None if token else "La conexión con Dropi no está activa. Vuelve a conectar tu cuenta Dropi."
         if self.on_token_change:
             self.on_token_change(token)
         return True
@@ -339,7 +339,7 @@ class DropiMcpClient:
             )
         await self.sync_access_token()
         if not self.access_token:
-            raise RuntimeError("Dropi no está conectado en el software privado.")
+            raise RuntimeError("Dropi no está conectado. Conecta tu cuenta Dropi.")
 
         async def request_tool() -> dict[str, Any]:
             if not self.session_id:
@@ -403,7 +403,7 @@ class DropiMcpClient:
             return cached[1]
         await self.sync_access_token()
         if not self.access_token:
-            raise RuntimeError("Dropi no está conectado en el software privado.")
+            raise RuntimeError("Dropi no está conectado. Conecta tu cuenta Dropi.")
         if not self.session_id:
             await self.initialize()
         res = await self._post({

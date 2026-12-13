@@ -105,7 +105,7 @@ DEMO_STOCK_COMBOS = [
         "suggested_price": 99900,
         "cost": 22000,
         "category": "Belleza",
-        "image_url": "https://fapi.marketia.cerebria.co/api/v1/media/storefront/21/9ceca593221e4b85a277c43a3874353c.jpg?exp=2109366000&sig=c3ea0c30314353c2b6558114030a8be1b1a816e9fa202be0e35aa630ebb9fc68",
+        "image_url": "",
         "status": "OK",
     },
     {
@@ -118,7 +118,7 @@ DEMO_STOCK_COMBOS = [
         "suggested_price": 279900,
         "cost": 108000,
         "category": "Belleza",
-        "image_url": "https://fapi.marketia.cerebria.co/api/v1/media/storefront/21/d747cabc87844566b9db47347117fc91.jpg?exp=2109384000&sig=ea8df15b9b70f548fa7960923cd5eb6631ac9a51787e13cfbd25da2e5d307e88",
+        "image_url": "",
         "status": "LOW_STOCK",
     },
     {
@@ -131,7 +131,7 @@ DEMO_STOCK_COMBOS = [
         "suggested_price": 139900,
         "cost": 46000,
         "category": "Belleza",
-        "image_url": "https://fapi.marketia.cerebria.co/api/v1/media/storefront/21/9ceca593221e4b85a277c43a3874353c.jpg?exp=2109366000&sig=c3ea0c30314353c2b6558114030a8be1b1a816e9fa202be0e35aa630ebb9fc68",
+        "image_url": "",
         "status": "CRITICAL",
     },
 ]

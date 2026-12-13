@@ -33,6 +33,7 @@ const formatShipmentDate = (value?: string | null) => {
 
 const shipmentSourceLabel = (source?: string) => ({
   dropi_mcp: 'Dropi MCP',
+  dropipilot: 'Observado con Dropi MCP',
   dropi_webhook: 'Webhook Dropi',
   dropi_api: 'API Dropi',
   dropi_web: 'Panel Dropi',
@@ -723,7 +724,7 @@ export default function App() {
               <div>
                 <h2 style={{ margin: 0, fontSize: 20, fontWeight: 900 }}>Pedidos Contraentrega ({orders.length})</h2>
                 <p style={{ margin: '4px 0 0', fontSize: 13, color: '#475569' }}>
-                  Como se usa en el software privado · {ordersFromDate} → {ordersUntilDate} · {ordersInfo?.complete ? `${ordersInfo.pages_scanned || 0} páginas leídas completas desde Dropi` : 'lectura parcial o sin confirmar'}.
+                  Leídos con el MCP de Dropi · {ordersFromDate} → {ordersUntilDate} · {ordersInfo?.complete ? `${ordersInfo.pages_scanned || 0} páginas leídas completas desde Dropi` : 'lectura parcial o sin confirmar'}.
                 </p>
               </div>
               <input
@@ -975,14 +976,14 @@ export default function App() {
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' }}>
                       <div>
                         <div style={{ fontSize: 11, fontWeight: 900, color: '#64748B' }}>SEGUIMIENTO DEL ENVÍO</div>
-                        <div style={{ fontSize: 15, fontWeight: 900, marginTop: 4 }}>Estados guardados en el software privado</div>
+                        <div style={{ fontSize: 15, fontWeight: 900, marginTop: 4 }}>Estados observados por DropiPilot</div>
                       </div>
                       {history.length > 0 && (
                         <span style={{ ...pill('GREEN'), fontSize: 11 }}>{history.length} {history.length === 1 ? 'estado' : 'estados'}</span>
                       )}
                     </div>
                     <p style={{ margin: '8px 0 14px', color: '#475569', fontSize: 12, lineHeight: 1.5 }}>
-                      Se muestran en orden de registro. Para Dropi MCP, la hora indica cuándo el sistema observó el estado; el primer registro usa la fecha de creación del pedido.
+                      Se muestran en orden de registro. DropiPilot guarda cada cambio de estado que observa al leer tus pedidos con el MCP de Dropi; el primer registro usa la fecha de creación del pedido.
                     </p>
                     {history.length > 0 ? (
                       <ol style={{ listStyle: 'none', margin: 0, padding: 0 }}>
@@ -1016,7 +1017,7 @@ export default function App() {
                     ) : (
                       <div style={{ borderRadius: 10, background: '#FFFFFF', padding: 12, color: '#475569', fontSize: 12 }}>
                         {historyState === 'unavailable'
-                          ? 'No se pudo consultar el historial persistido en este momento.'
+                          ? 'No se pudo consultar el historial en este momento.'
                           : historyState === 'demo'
                             ? 'El modo demo no consulta el historial de envíos.'
                             : 'Aún no hay estados sincronizados para este pedido. Cuando se registre un cambio aparecerá aquí.'}
@@ -1070,7 +1071,7 @@ export default function App() {
           <div style={{ marginTop: 22, paddingTop: 18, borderTop: `2.5px dashed #CBD5E1` }}>
             <h3 style={{ margin: '0 0 6px', fontSize: 16, fontWeight: 900 }}>Webhooks de Eventos en Tiempo Real</h3>
             <p style={{ margin: '0 0 10px', fontSize: 13, color: '#475569' }}>
-              Envía eventos firmados (<code>order.high_risk</code>, <code>order.novedad</code>, <code>stock.critical</code>) a n8n, Make, Zapier o Marketia.
+              Envía eventos firmados (<code>order.high_risk</code>, <code>order.novedad</code>, <code>stock.critical</code>) a n8n, Make o Zapier.
             </p>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <input

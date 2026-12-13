@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import claude_plan, delivery_tower, token_store
+from app import claude_plan, delivery_tower, status_history, token_store
 from app.demo_data import DEMO_PNL, DEMO_PRE_DISPATCH, DEMO_STOCK_COMBOS, DEMO_TOWER_IMPACT, demo_tower_orders
 from app.mcp_client import (
     DROPI_MCP_URL,
@@ -178,7 +178,6 @@ _STATE: dict[str, Any] = {
     "read_only_lock": True,
     "access_token": None,
     "client": DropiMcpClient(access_token=None, read_only_lock=True),
-    "marketia_token_cache": None,
     "client_ids": {},
     "webhooks": [],
     "webhook_deliveries": [],
@@ -200,107 +199,9 @@ if not _STATIC_GEO_DIR.exists():
     _STATIC_GEO_DIR = Path(__file__).resolve().parents[2] / "frontend" / "public" / "geo"
 
 
-def _dropi_catalog_cache(
-    q: str = "",
-    *,
-    by_id: bool = False,
-    category: str = "",
-    min_price: float | None = None,
-    max_price: float | None = None,
-    only_stock: bool = False,
-) -> dict[str, Any] | None:
-    """Read the last Dropi catalog sync from Marketia without presenting it as live data."""
-    db_url = os.getenv("MARKETIA_DB_URL")
-    if not db_url:
-        return None
-    conn = None
-    try:
-        import psycopg2
-
-        conn = psycopg2.connect(db_url, connect_timeout=5)
-        conn.set_session(readonly=True, autocommit=True)
-        cur = conn.cursor()
-        cur.execute("SET statement_timeout TO '5s'")
-        cur.execute(
-            "SELECT max(sincronizado_at) FROM dropi_mcp_productos "
-            "WHERE organization_id = 21 AND activo IS TRUE"
-        )
-        synced_at = cur.fetchone()[0]
-        if not synced_at:
-            cur.close()
-            conn.close()
-            return None
-
-        where = ["organization_id = 21", "activo IS TRUE"]
-        args: list[Any] = []
-        if by_id:
-            if not q.strip().isdigit():
-                cur.close()
-                conn.close()
-                return {"mode": "catalog_stale", "items": [], "as_of": synced_at.isoformat(), "warning": _catalog_stale_warning(synced_at)}
-            where.append("dropi_product_id::text = %s")
-            args.append(q.strip())
-        elif q.strip():
-            where.append("(nombre ILIKE %s OR COALESCE(sku, '') ILIKE %s OR dropi_product_id::text = %s)")
-            needle = f"%{q.strip()}%"
-            args.extend((needle, needle, q.strip()))
-        if category.strip():
-            where.append("COALESCE(categoria, '') ILIKE %s")
-            args.append(f"%{category.strip()}%")
-        if min_price is not None and min_price > 0:
-            where.append("COALESCE(precio_proveedor, 0) >= %s")
-            args.append(min_price)
-        if max_price is not None and max_price > 0:
-            where.append("COALESCE(precio_proveedor, 0) <= %s")
-            args.append(max_price)
-        if only_stock:
-            where.append("COALESCE(stock, 0) > 0")
-
-        cur.execute(
-            "SELECT dropi_product_id, nombre, sku, categoria, precio_proveedor, precio_sugerido, "
-            "stock, sincronizado_at FROM dropi_mcp_productos WHERE " + " AND ".join(where) +
-            " ORDER BY CASE WHEN dropi_product_id::text = %s THEN 0 ELSE 1 END, stock DESC NULLS LAST, nombre LIMIT 24",
-            args + [q.strip()],
-        )
-        rows = cur.fetchall()
-        cur.close()
-        conn.close()
-
-        age_seconds = max(0.0, (datetime.now(timezone.utc) - synced_at).total_seconds())
-        stale = age_seconds > 24 * 60 * 60
-        items = []
-        for pid, name, sku, cat, cost, suggested, stock, row_synced in rows:
-            stock_n = int(stock or 0)
-            cost_n = float(cost or 0)
-            suggested_n = float(suggested or 0)
-            items.append({
-                "id": str(pid),
-                "name": name or "Producto",
-                "sku": sku or "",
-                "stock": stock_n,
-                "daily_velocity": 0,
-                "days_left": None,
-                "sale_price": cost_n,
-                "suggested_price": suggested_n,
-                "cost": cost_n,
-                "image_url": "",
-                "images": [],
-                "category": cat or "Dropi",
-                "status": "CRITICAL" if stock_n <= 8 else ("LOW_STOCK" if stock_n <= 20 else "OK"),
-                "as_of": row_synced.isoformat() if row_synced else synced_at.isoformat(),
-                "is_stale": stale,
-            })
-        return {
-            "mode": "catalog_stale" if stale else "catalog_cache",
-            "items": items,
-            "as_of": synced_at.isoformat(),
-            "warning": _catalog_stale_warning(synced_at) if stale else "Catálogo obtenido de la última sincronización de Dropi en Marketia.",
-        }
-    except Exception:
-        return None
-    finally:
-        if conn is not None:
-            conn.close()
+def _dropi_catalog_cache(*_args: Any, **_kwargs: Any) -> dict[str, Any] | None:
+    """Sin copia local del catálogo: el catálogo solo se lee en vivo con list_products."""
+    return None
 
 
 def _catalog_stale_warning(synced_at: datetime) -> str:
@@ -479,59 +380,20 @@ def _mark_dropi_session_revoked() -> str:
     return warning
 
 
-def _load_qilian_token(force: bool = False) -> str | None:
-    """Read the latest rotated Dropi token from Marketia's encrypted connection vault."""
-    cache = _STATE.get("marketia_token_cache")
-    if not force and isinstance(cache, dict) and cache.get("expires_at", 0) > time.monotonic():
-        return cache.get("token")
-
-    db_url = os.getenv("MARKETIA_DB_URL")
-    enc_key = os.getenv("MARKETIA_ENCRYPTION_KEY")
-    if not db_url or not enc_key:
-        return None
-
-    conn = None
-    try:
-        import psycopg2
-        from cryptography.fernet import Fernet
-
-        conn = psycopg2.connect(db_url, connect_timeout=5)
-        conn.set_session(readonly=True, autocommit=True)
-        cur = conn.cursor()
-        cur.execute("SET statement_timeout TO '5s'")
-        cur.execute(
-            "SELECT estado, access_token_cifrado FROM dropi_mcp_conexiones "
-            "WHERE organization_id = 21 LIMIT 1"
-        )
-        row = cur.fetchone()
-        cur.close()
-        token = None
-        if row and row[0] == "conectado" and row[1]:
-            token = Fernet(enc_key.encode()).decrypt(row[1].encode()).decode()
-        _STATE["marketia_token_cache"] = {"token": token, "expires_at": time.monotonic() + 10}
-        return token
-    except Exception as exc:
-        logger.warning("No se pudo sincronizar la sesión Dropi con el software privado: %s", type(exc).__name__)
-        raise
-    finally:
-        if conn is not None:
-            conn.close()
-
-
-def _on_qilian_token_change(token: str | None) -> None:
+def _on_token_change(token: str | None) -> None:
     previous = _STATE.get("access_token")
     _STATE["access_token"] = token
     if token:
         _STATE["dropi_catalog_last_error"] = None
     elif previous:
-        _STATE["dropi_catalog_last_error"] = "La conexión Dropi no está activa en el software privado."
+        _STATE["dropi_catalog_last_error"] = "La conexión con Dropi no está activa. Vuelve a conectar tu cuenta Dropi."
     if token != previous:
         _STATE["map_catalog_cache"] = None
         _STATE["map_history_cache"] = {}
         _STATE["freight_estimate_cache"] = {}
 
 
-def _sync_qilian_token(force: bool = False) -> None:
+def _sync_token(force: bool = False) -> None:
     client: DropiMcpClient = _STATE["client"]
     if not client.token_provider:
         return
@@ -542,15 +404,15 @@ def _sync_qilian_token(force: bool = False) -> None:
     if token != client.access_token:
         client.access_token = token
         client.session_id = None
-        client.last_error = None if token else "La conexión Dropi no está activa en el software privado."
+        client.last_error = None if token else "La conexión con Dropi no está activa. Vuelve a conectar tu cuenta Dropi."
         client._resource_cache.clear()
-        _on_qilian_token_change(token)
+        _on_token_change(token)
 
 
 def _dropi_revocation_warning() -> str | None:
     client: DropiMcpClient = _STATE["client"]
     current_error = str(getattr(client, "last_error", "") or _STATE.get("dropi_catalog_last_error") or "")
-    _sync_qilian_token(force=_is_revoked_message(current_error))
+    _sync_token(force=_is_revoked_message(current_error))
     last_error = str(getattr(client, "last_error", "") or "")
     if last_error and _is_revoked_message(last_error):
         return _mark_dropi_session_revoked()
@@ -639,48 +501,8 @@ async def _get_dropi_map_catalog() -> dict[str, Any]:
 
 
 def _get_dropi_coverage_snapshot() -> dict[str, Any]:
-    now = time.monotonic()
-    cache = _STATE.get("map_coverage_cache")
-    if cache and cache["expires_at"] > now:
-        return cache["data"]
-    db_url = os.getenv("MARKETIA_DB_URL")
-    if not db_url:
-        return {"mode": "unavailable", "rows": [], "as_of": None, "stale": True}
-    conn = None
-    try:
-        import psycopg2
-
-        conn = psycopg2.connect(db_url, connect_timeout=5)
-        conn.set_session(readonly=True, autocommit=True)
-        cur = conn.cursor()
-        cur.execute("SET statement_timeout TO '5s'")
-        cur.execute(
-            "SELECT ciudad_id, ciudad, departamento, transportadora, transportadora_id, contraentrega, "
-            "cubierta, motivo_codigo, precio_min, precio_max, visto_at, updated_at "
-            "FROM dropi_mcp_cobertura WHERE organization_id = 21 ORDER BY ciudad, transportadora"
-        )
-        rows = cur.fetchall()
-        cur.close()
-        parsed = [{
-            "city_id": int(row[0]), "city": row[1] or "", "department": row[2] or "",
-            "carrier": row[3] or "", "carrier_id": row[4], "cash_on_delivery": bool(row[5]),
-            "covered": bool(row[6]), "reason_code": row[7] or "",
-            "price_min": float(row[8]) if row[8] is not None else None,
-            "price_max": float(row[9]) if row[9] is not None else None,
-            "seen_at": row[10].isoformat() if row[10] else None,
-            "updated_at": row[11].isoformat() if row[11] else None,
-        } for row in rows]
-        as_of = max((row["updated_at"] for row in parsed if row["updated_at"]), default=None)
-        as_of_dt = datetime.fromisoformat(as_of) if as_of else None
-        stale = not as_of_dt or (datetime.now(timezone.utc) - as_of_dt.astimezone(timezone.utc)).total_seconds() > 24 * 60 * 60
-        data = {"mode": "snapshot", "rows": parsed, "as_of": as_of, "stale": stale}
-        _STATE["map_coverage_cache"] = {"expires_at": now + 15 * 60, "data": data}
-        return data
-    except Exception:
-        return {"mode": "unavailable", "rows": [], "as_of": None, "stale": True}
-    finally:
-        if conn is not None:
-            conn.close()
+    """Sin cobertura guardada aparte: el mapa usa el barrido COD propio (dropi_cod_coverage_scan.json)."""
+    return {"mode": "unavailable", "rows": [], "as_of": None, "stale": True}
 
 
 def _is_revoked_message(message: str) -> bool:
@@ -689,14 +511,10 @@ def _is_revoked_message(message: str) -> bool:
 
 
 def _dropi_token_provider(force: bool = False) -> str | None:
-    """Sesión Dropi: primero el almacén propio cifrado (con renovación); si está vacío, la bóveda de respaldo."""
+    """Sesión Dropi del almacén propio cifrado, con renovación automática."""
     own = token_store.get_token(force)
-    if own:
-        _STATE["token_source"] = "own"
-        return own
-    tok = _load_qilian_token(force)
-    _STATE["token_source"] = "fallback" if tok else None
-    return tok
+    _STATE["token_source"] = "own" if own else None
+    return own
 
 
 def _use_token_provider() -> None:
@@ -711,14 +529,14 @@ def _use_token_provider() -> None:
         access_token=tok,
         read_only_lock=_STATE["read_only_lock"],
         token_provider=_dropi_token_provider,
-        on_token_change=_on_qilian_token_change,
+        on_token_change=_on_token_change,
     )
 
 
-def _autoload_qilian_token() -> None:
+def _autoload_token() -> None:
     client: DropiMcpClient = _STATE["client"]
     client.token_provider = _dropi_token_provider
-    client.on_token_change = _on_qilian_token_change
+    client.on_token_change = _on_token_change
     if _STATE["access_token"]:
         return
     try:
@@ -729,13 +547,13 @@ def _autoload_qilian_token() -> None:
                 access_token=tok,
                 read_only_lock=_STATE["read_only_lock"],
                 token_provider=_dropi_token_provider,
-                on_token_change=_on_qilian_token_change,
+                on_token_change=_on_token_change,
             )
     except Exception as exc:
-        logger.warning("No se pudo cargar la sesión Dropi del software privado: %s", type(exc).__name__)
+        logger.warning("No se pudo cargar la sesión Dropi guardada: %s", type(exc).__name__)
 
 
-_autoload_qilian_token()
+_autoload_token()
 
 
 class TokenIn(BaseModel):
@@ -929,7 +747,7 @@ async def _connect_with_session(session: dict[str, Any]) -> dict[str, Any]:
 
 @app.post("/api/auth/disconnect")
 async def disconnect_own_session() -> dict[str, Any]:
-    """Borra la sesión del almacén propio y vuelve a la sesión de respaldo (reversa de la conexión propia)."""
+    """Borra la sesión guardada y desconecta Dropi."""
     removed = await asyncio.to_thread(token_store.clear)
     await asyncio.to_thread(_use_token_provider)
     _STATE["map_catalog_cache"] = None
@@ -1064,6 +882,10 @@ async def list_all_orders(
         warning = warning or f"Se alcanzó el límite de seguridad de {max_orders:,} pedidos; el rango puede estar incompleto."
 
     all_orders.sort(key=lambda order: str(order.get("created_at") or ""), reverse=True)
+    try:
+        await asyncio.to_thread(status_history.record, all_orders)
+    except OSError as exc:
+        logger.warning("No se pudo guardar el historial de estados: %s", type(exc).__name__)
     return {
         "mode": "live" if complete else ("partial" if all_orders else "error"),
         "items": [_mask_record(order) for order in all_orders],
@@ -1074,49 +896,6 @@ async def list_all_orders(
         "complete": complete,
         "warning": warning,
     }
-
-
-def _marketia_shipment_history(order_id: str) -> dict[str, Any]:
-    """Read the persisted shipment events for this Dropi order from the private software DB."""
-    db_url = os.getenv("MARKETIA_DB_URL")
-    if not db_url:
-        return {"state": "unavailable", "events": []}
-
-    conn = None
-    try:
-        import psycopg2
-
-        conn = psycopg2.connect(db_url, connect_timeout=5)
-        conn.set_session(readonly=True, autocommit=True)
-        cur = conn.cursor()
-        cur.execute("SET statement_timeout TO '5s'")
-        cur.execute(
-            "SELECT e.estado_crudo, e.estado_es, e.guia, e.transportadora, e.fuente, "
-            "e.ocurrido_at, e.externo_id "
-            "FROM cod_orders c JOIN shipment_events e "
-            "ON e.organization_id = c.organization_id AND e.order_kind = 'cod' AND e.order_id = c.id "
-            "WHERE c.organization_id = 21 AND c.dropi_order_id = %s AND e.fuente = 'dropi_mcp' "
-            "ORDER BY e.ocurrido_at, e.id LIMIT 200",
-            (str(order_id),),
-        )
-        rows = cur.fetchall()
-        cur.close()
-        events = [{
-            "status": row[0] or "",
-            "label": row[1] or row[0] or "Estado sin nombre",
-            "tracking_code": row[2] or "",
-            "carrier": row[3] or "",
-            "source": row[4] or "",
-            "occurred_at": row[5].isoformat() if row[5] else None,
-            "baseline": row[4] == "dropi_mcp" and ":" not in (row[6] or ""),
-        } for row in rows]
-        return {"state": "available" if events else "empty", "events": events}
-    except Exception as exc:
-        logger.warning("No se pudo consultar historial de envío: %s", type(exc).__name__)
-        return {"state": "unavailable", "events": []}
-    finally:
-        if conn is not None:
-            conn.close()
 
 
 def _parse_order_detail(raw: str, order_id: str) -> dict[str, Any]:
@@ -1184,9 +963,9 @@ async def get_order_detail(order_id: str, demo: bool = True) -> dict[str, Any]:
     order = _parse_order_detail(raw, order_id)
     order["customer"] = _mask_record(order["customer"])
     raw = _redact_toon(raw)
-    history = await asyncio.to_thread(_marketia_shipment_history, order_id)
-    order["shipment_history"] = history["events"]
-    order["shipment_history_state"] = history["state"]
+    events = await asyncio.to_thread(status_history.events_for, order_id)
+    order["shipment_history"] = events
+    order["shipment_history_state"] = "available" if events else "empty"
     return {"mode": "live", "order_id": order_id, "raw": raw, "order": order}
 
 
