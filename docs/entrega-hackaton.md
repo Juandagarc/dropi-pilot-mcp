@@ -32,6 +32,7 @@ Actualiza las cifras de "hoy" el lunes antes de grabar o subir.
 
 - **Nombre:** DropiPilot · Torre de entregas
 - **Tipo:** Código (aplicación web conectada al MCP oficial de Dropi) + Skill de Claude «Torre de entregas» para usar con el conector oficial de Dropi
+- **Qué entregamos:** el módulo MCP de nuestro software de ventas. En producción, DropiPilot usa la sesión de Dropi de nuestro software; para la hackatón separamos solo la parte del MCP, que se conecta con su propio OAuth a mcp.dropi.co y cualquier usuario de Dropi puede correr con su cuenta. El resto de nuestro software no forma parte de la entrega.
 - **Enlace público:** https://dropipilot.cerebria.co (el modo demo es público y usa datos ficticios; la cuenta real exige clave). Skill: https://dropipilot.cerebria.co/api/skill/torre-de-entregas.zip
 - **Descripción (≤ 300 caracteres):** Cada día DropiPilot lee tus pedidos con el MCP de Dropi y encuentra los que se van a devolver: en oficina, con novedad, intento fallido o guía quieta. Tu propio Claude, con el conector de Dropi, arma el plan del día y el WhatsApp de cada pedido. Solo lectura, sin datos de compradores.
 
@@ -50,7 +51,7 @@ No predecimos devoluciones: rescatamos pedidos que ya están en riesgo y medimos
 Usamos solo el MCP oficial de Dropi. La app usa list_orders para la Torre, get_customer_fingerprint_profile antes de despachar, y quote_shipping, search_cities y list_products para fletes y catálogo. Claude trabaja de dos formas, siempre con el Claude del propio usuario: (1) «Llévalo a tu Claude» copia el resumen de la Torre, sin datos de compradores, con un prompt que devuelve el plan por urgencia, el WhatsApp de cada pedido y la transportadora por ciudad; (2) la Skill «Torre de entregas» hace que Claude lea list_orders con el conector de Dropi y arme todo solo. Ambas son de solo lectura y nunca llaman create_order. El código lo hicimos con Claude Code.
 
 **5. Viabilidad, claridad y demostración**
-En producción en dropipilot.cerebria.co con nuestra cuenta real de Dropi; la Skill corre en Claude con el conector de Dropi y hoy dio las mismas cifras que la app. Funciona hoy: Torre, transportadora por ciudad, «Llévalo a tu Claude», Skill, semáforo y mapa de fletes. Simulado: solo el modo demo. Honestidad: una sola tienda y muestras pequeñas; es una correlación, no un experimento. La pauta (pauta, solo como contexto) cambia el volumen; no hay datos del 6 al 14 oct. Costo por entregado = gasto del tramo ÷ entregados de los pedidos creados en él. Las cifras de hoy son de días con pauta pausada; diciembre no se usa como resultado. Las novedades se observaron con el MCP desde el 20 oct. Medición contactados vs. no contactados: desde este fin de semana.
+En producción en dropipilot.cerebria.co, conectado a nuestro software con nuestra cuenta real de Dropi; entregamos solo su módulo MCP, con OAuth propio; la Skill corre en Claude con el conector de Dropi y hoy dio las mismas cifras que la app. Funciona hoy: Torre, transportadora por ciudad, «Llévalo a tu Claude», Skill, semáforo y mapa de fletes. Simulado: solo el modo demo. Honestidad: una sola tienda y muestras pequeñas; es una correlación, no un experimento. La pauta (solo como contexto) cambia el volumen; no hay datos del 6 al 14 oct. Costo por entregado = gasto del tramo ÷ entregados de los pedidos creados en él. Las cifras de hoy son de días con pauta pausada; diciembre no se usa como resultado. Las novedades se observaron con el MCP desde el 20 oct. Medición contactados vs. no contactados: desde este fin de semana.
 
 ## Video de 60 segundos (español, sin música con derechos)
 
@@ -87,8 +88,8 @@ Plan B: si la Skill tarda, vuelve a la app y usa «Llévalo a tu Claude» (pegar
 
 ## Pendientes antes de subir
 
-- Instalar la Skill en el Claude de Juan y activar el conector de Dropi; probar «Arma mi torre de entregas de hoy» y revisar que no muestre datos de compradores.
+- Hecho: la Skill v2 está instalada en el Claude de Juan y dio las mismas cifras que la app, sin datos de compradores.
 - No hace falta `ANTHROPIC_API_KEY`: sin ella, la app muestra «Llévalo a tu Claude».
 - Marcar como "Contactado" los pedidos que se gestionen el sábado y el domingo, para tener resultados de medición el lunes.
-- Completar el desacople (sesión Dropi propia) y entregar con `scripts/export_entrega.sh`, sin historial de git.
+- Entregar el código desde la rama `entrega-limpia` (solo el módulo MCP, sin nuestro software interno) con `scripts/export_entrega.sh entrega-limpia`, sin historial de git. Producción sigue conectada a nuestro software.
 - Confirmar la autoría y el perfil de Dropi que presenta la entrega.
