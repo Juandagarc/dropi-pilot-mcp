@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import claude_plan, delivery_tower
+from app import claude_plan, delivery_tower, token_store
 from app.demo_data import DEMO_PNL, DEMO_PRE_DISPATCH, DEMO_STOCK_COMBOS, DEMO_TOWER_IMPACT, demo_tower_orders
 from app.mcp_client import (
     DROPI_MCP_URL,
@@ -688,20 +688,47 @@ def _is_revoked_message(message: str) -> bool:
     return any(marker in lowered for marker in ("revoked", "token has been revoked", "invalid token", "expired token", "token expired", "unauthorized", "401", "403", "sesion mcp no valida", "sesión mcp no válida"))
 
 
+def _dropi_token_provider(force: bool = False) -> str | None:
+    """Sesión Dropi: primero el almacén propio cifrado (con renovación); si está vacío, la bóveda de respaldo."""
+    own = token_store.get_token(force)
+    if own:
+        _STATE["token_source"] = "own"
+        return own
+    tok = _load_qilian_token(force)
+    _STATE["token_source"] = "fallback" if tok else None
+    return tok
+
+
+def _use_token_provider() -> None:
+    """Deja el cliente MCP enlazado al proveedor de sesión, con el token vigente."""
+    try:
+        tok = _dropi_token_provider(force=False)
+    except Exception as exc:
+        logger.warning("No se pudo leer la sesión Dropi: %s", type(exc).__name__)
+        tok = None
+    _STATE["access_token"] = tok
+    _STATE["client"] = DropiMcpClient(
+        access_token=tok,
+        read_only_lock=_STATE["read_only_lock"],
+        token_provider=_dropi_token_provider,
+        on_token_change=_on_qilian_token_change,
+    )
+
+
 def _autoload_qilian_token() -> None:
     client: DropiMcpClient = _STATE["client"]
-    client.token_provider = _load_qilian_token
+    client.token_provider = _dropi_token_provider
     client.on_token_change = _on_qilian_token_change
     if _STATE["access_token"]:
         return
     try:
-        tok = _load_qilian_token(force=True)
+        tok = _dropi_token_provider(force=True)
         if tok:
             _STATE["access_token"] = tok
             _STATE["client"] = DropiMcpClient(
                 access_token=tok,
                 read_only_lock=_STATE["read_only_lock"],
-                token_provider=_load_qilian_token,
+                token_provider=_dropi_token_provider,
                 on_token_change=_on_qilian_token_change,
             )
     except Exception as exc:
@@ -809,6 +836,8 @@ async def health(request: Request) -> dict[str, Any]:
         "read_only_lock": True,
         "creates_orders": False,
         "authenticated": _request_authenticated(request),
+        "token_source": _STATE.get("token_source"),
+        "own_session": {k: v for k, v in token_store.status().items() if k != "expires_at"},
     }
 
 
@@ -865,15 +894,7 @@ async def exchange_code(body: OAuthExchangeIn) -> dict[str, Any]:
     tok = data.get("access_token")
     if not tok:
         raise HTTPException(400, "Dropi no devolvió access_token")
-    client = DropiMcpClient(access_token=tok, read_only_lock=_STATE["read_only_lock"])
-    info = await client.initialize()
-    _STATE["access_token"] = tok
-    _STATE["client"] = client
-    _STATE["dropi_catalog_last_error"] = None
-    _STATE["map_catalog_cache"] = None
-    _STATE["map_history_cache"] = {}
-    _STATE["freight_estimate_cache"] = {}
-    return {"connected": True, "serverInfo": info.get("serverInfo", {})}
+    return await _connect_with_session(token_store.session_from_token_response(data, body.client_id))
 
 
 @app.post("/api/auth/token")
@@ -881,15 +902,41 @@ async def set_token(body: TokenIn) -> dict[str, Any]:
     tok = body.access_token.strip()
     if not tok:
         raise HTTPException(400, "Token vacío")
-    client = DropiMcpClient(access_token=tok, read_only_lock=_STATE["read_only_lock"])
-    info = await client.initialize()
-    _STATE["access_token"] = tok
-    _STATE["client"] = client
+    return await _connect_with_session(token_store.session_from_token_response({"access_token": tok}, None))
+
+
+async def _connect_with_session(session: dict[str, Any]) -> dict[str, Any]:
+    """Valida la sesión con Dropi y la guarda cifrada en el almacén propio (si está habilitado)."""
+    probe = DropiMcpClient(access_token=session["access_token"], read_only_lock=True)
+    info = await probe.initialize()
+    persisted = token_store.enabled()
+    if persisted:
+        await asyncio.to_thread(token_store.save, session)
+        await asyncio.to_thread(_use_token_provider)
+    else:
+        # Sin DROPIPILOT_SECRET_KEY la sesión vive solo en memoria hasta el próximo reinicio.
+        _STATE["access_token"] = session["access_token"]
+        _STATE["client"] = probe
+        _STATE["token_source"] = "memory"
     _STATE["dropi_catalog_last_error"] = None
     _STATE["map_catalog_cache"] = None
     _STATE["map_history_cache"] = {}
     _STATE["freight_estimate_cache"] = {}
-    return {"connected": True, "serverInfo": info.get("serverInfo", {})}
+    _STATE["tower_cache"] = None
+    return {"connected": True, "persisted": persisted, "refreshable": bool(session.get("refresh_token")),
+            "serverInfo": info.get("serverInfo", {})}
+
+
+@app.post("/api/auth/disconnect")
+async def disconnect_own_session() -> dict[str, Any]:
+    """Borra la sesión del almacén propio y vuelve a la sesión de respaldo (reversa de la conexión propia)."""
+    removed = await asyncio.to_thread(token_store.clear)
+    await asyncio.to_thread(_use_token_provider)
+    _STATE["map_catalog_cache"] = None
+    _STATE["map_history_cache"] = {}
+    _STATE["freight_estimate_cache"] = {}
+    _STATE["tower_cache"] = None
+    return {"removed": removed, "connected": bool(_STATE["access_token"]), "token_source": _STATE.get("token_source")}
 
 
 @app.post("/api/security/read-only")

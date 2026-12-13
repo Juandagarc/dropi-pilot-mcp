@@ -36,6 +36,7 @@ Si no usas Skills, pega en un chat nuevo el prompt de `skills/prompt-torre-de-en
 - **Única IA:** Claude.
 - **Solo lectura:** el cliente MCP solo permite herramientas de consulta. `create_order` no se llama nunca; los pedidos los crea una persona en Dropi.
 - **Sin datos de compradores:** nombres, teléfonos y direcciones se ocultan en el servidor antes de responder, también en la salida cruda del MCP. El texto que se lleva a Claude no los incluye, y la skill tiene prohibido mostrarlos.
+- **Sesión con Dropi:** «Conectar con Dropi MCP» hace OAuth (PKCE) contra `mcp.dropi.co` y guarda la sesión cifrada (Fernet) con `DROPIPILOT_SECRET_KEY` en el volumen persistente (`/app/persistent/dropi_session.enc`). El token se renueva solo con el `refresh_token` cuando vence o Dropi responde 401. `POST /api/auth/disconnect` borra la sesión guardada. Genera la clave con `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.
 - **Acceso:** el modo demo es público y usa datos ficticios. La cuenta real exige `DROPIPILOT_ACCESS_KEY` (cookie de sesión, cabecera `X-DropiPilot-Key` o `Authorization: Bearer`). Sin esa variable, la cuenta real queda deshabilitada.
 
 ## Mapa de Fletes
@@ -66,6 +67,10 @@ cd frontend
 npm ci
 npm run dev
 ```
+
+## Entrega sin historial
+
+`scripts/export_entrega.sh [ref] [carpeta]` exporta el árbol de un commit sin historial de git (carpeta y .zip) y la Skill como `torre-de-entregas.zip`. Se detiene si encuentra referencias a sistemas que no forman parte de la entrega.
 
 ## Licencia
 MIT
