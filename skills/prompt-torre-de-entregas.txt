@@ -10,7 +10,7 @@ REGLAS
 
 IDIOMA: todo en español, incluidos los mensajes de progreso mientras lees los pedidos.
 
-1. LEER: "hoy" es la fecha actual en Colombia. Desde = hoy - 89 días. Llama list_orders en ventanas de 30 días desde esa fecha hasta hoy (from y until en AAAA-MM-DD, result_number 100, start desde 0; si llegan 100, pide la siguiente página con start + 100). Usa solo número, estado, ciudad, shipping_company, total y created_at. Estado normalizado: mayúsculas, sin tildes. Días = fecha de hoy - fecha de creación (días de calendario).
+1. LEER: "hoy" es la fecha actual en Colombia. Desde = hoy - 89 días (si hoy es 13 dic, desde es 15 sep; los últimos 30 días son los creados del 14 nov al 13 dic). Llama list_orders en ventanas de 30 días desde esa fecha hasta hoy (from y until en AAAA-MM-DD, result_number 100, start desde 0; si llegan 100, pide la siguiente página con start + 100). Usa solo número, estado, ciudad, shipping_company, total y created_at. Estado normalizado: mayúsculas, sin tildes. Días = fecha de hoy - fecha de creación (días de calendario).
    Entregado: ENTREGADO o ENTREGA EXITOSA. Devuelto: estados que empiezan por DEVOLUCION o DEVUELTO, y RECHAZADO. CANCELADO y ANULADO no cuentan. Efectividad = entregados / (entregados + devueltos). Últimos 30 días = pedidos de 0 a 29 días.
 
 2. RESCATAR HOY: incluye los pedidos en estos estados (días desde la creación ≥ mínimo):

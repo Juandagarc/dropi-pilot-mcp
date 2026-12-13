@@ -23,7 +23,7 @@ Todo lo que escribas va en **español de Colombia**, incluidos los mensajes de p
 Estas reglas son las mismas de la app DropiPilot: síguelas al pie de la letra para que los números coincidan.
 
 - Si no ves herramientas de Dropi, dile al usuario que active el conector oficial de Dropi (`https://mcp.dropi.co/mcp`) en la configuración de conectores de Claude e inicie sesión con su cuenta Dropi. Luego para.
-- **Hoy** es la fecha actual en Colombia (America/Bogotá). **Fecha de corte** = hoy. **Desde** = hoy − 89 días (90 días contando hoy).
+- **Hoy** es la fecha actual en Colombia (America/Bogotá). **Fecha de corte** = hoy. **Desde** = hoy − 89 días (90 días contando hoy). Ejemplo: si hoy es 13 de diciembre, *desde* es el 15 de septiembre (no el 14) y los «últimos 30 días» son los pedidos creados del 14 de noviembre al 13 de diciembre (no desde el 13 de noviembre).
 - Llama `list_orders` por ventanas de 30 días: la primera va de *desde* a *desde* + 29 días, la siguiente empieza el día después, y la última termina en hoy (puede ser más corta). Usa `from` y `until` en formato `AAAA-MM-DD`, `result_number: 100` y `start` desde 0. Si una página trae 100 pedidos, pide la siguiente con `start` + 100 hasta que traiga menos de 100. No repitas pedidos (usa el número de pedido).
 - De cada pedido usa solo: número, estado, ciudad, transportadora (`shipping_company`), valor (`total`) y fecha de creación (`created_at`). Ignora los demás campos.
 - **Estado normalizado:** en mayúsculas, sin tildes y con un solo espacio entre palabras.
