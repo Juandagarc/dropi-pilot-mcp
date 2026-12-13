@@ -39,3 +39,61 @@
 .map-scan-summary { display:grid; gap:4px; margin-top:11px; padding:10px 11px; border:1px solid #b8dfcb; border-radius:10px; background:#f2fbf6; color:#286648; font-size:10px; line-height:1.4; }
 .map-scan-summary strong { font-size:11px; }
 .map-scan-summary span,.map-scan-summary small { color:#547966; font-size:9px; }
+
+/* ===== Tema oscuro (naranja sobre negro) ===== */
+.freight-map { color:#FFF3E4; }
+.freight-map__heading h2 { color:#FFF3E4; }
+.freight-map__heading p { color:#C9AE96; }
+.freight-map__eyebrow { color:#FFA552; }
+.freight-map__status { background:#17120E; border-color:#33281F; color:#FFF3E4; border-radius:10px; }
+.freight-map__status.is-live { color:#5BD08A; background:rgba(91,208,138,.12); border-color:rgba(91,208,138,.35); }
+.freight-map__status.is-snapshot { color:#F2B84B; background:rgba(242,184,75,.12); border-color:rgba(242,184,75,.35); }
+.freight-map__notice, .map-inline-warning { background:rgba(242,184,75,.1); border-color:rgba(242,184,75,.35); color:#F2D59B; }
+.freight-map__panel, .freight-map__estimate { background:#17120E; border-color:#33281F; box-shadow:0 24px 48px -30px rgba(0,0,0,.9); }
+.freight-map__panel-title span, .map-section-title span, .map-empty-note, .map-data-note, .freight-map__legend, .freight-map__fineprint, .quote-meta, .quote-meta small, .freight-map__comparison-note, .freight-map__comparison-head p { color:#9A7F69; }
+.map-field, .map-address-fields label, .selected-product label, .map-cod-toggle { color:#C9AE96; }
+.map-field input, .map-field select, .map-address-fields input, .selected-product input, .product-search-row input, .map-section-title select, .map-field--no-coverage select, .map-field--cod select { background:#1F1813; color:#FFF3E4; border-color:#33281F; }
+.map-icon-button { background:#1F1813; color:#FFF3E4; border-color:#33281F; }
+.map-selected-destination { background:rgba(255,122,26,.1); border-color:rgba(255,122,26,.35); }
+.map-selected-destination strong { color:#FFA552; }
+.map-selected-destination span, .map-selected-destination small { color:#C9AE96; }
+.map-section-title, .map-data-note, .map-coverage-row, .map-route__money { border-color:#33281F; }
+.map-metrics button { background:#1F1813; color:#C9AE96; border-color:#33281F; }
+.map-metrics button.is-selected { background:rgba(255,122,26,.15); color:#FFA552; border-color:rgba(255,122,26,.5); }
+.map-route { border-color:#33281F; }
+.map-route span, .map-route>b small { color:#9A7F69; }
+.map-field--no-coverage { background:rgba(242,184,75,.08); border-color:rgba(242,184,75,.3); color:#F2D59B; }
+.map-field--no-coverage small { color:#C9AE96; }
+.map-field--cod, .map-scan-summary { background:rgba(91,208,138,.08); border-color:rgba(91,208,138,.3); color:#8FE0B0; }
+.map-field--cod small, .map-scan-summary span, .map-scan-summary small, .map-history-summary { color:#9CC9AE; }
+.map-coverage-row strong { color:#FFF3E4; }
+.map-coverage-row>span:last-child { color:#9A7F69; }
+.freight-map__map-wrap { border-color:#33281F; background:#17120E; }
+.freight-map__map-controls { background:rgba(23,18,14,.92); border-color:#33281F; }
+.freight-map__map-controls span { color:#C9AE96; }
+.freight-map__map-controls button, .freight-map__estimate-head button, .product-search-row button { background:#FF7A1A; }
+.freight-map__map-error, .freight-map__map-loading { background:#17120E; border-color:#FF7A1A; color:#FFF3E4; }
+.freight-map__comparison { background:linear-gradient(135deg,#1F1813 0%,#17120E 74%); border-color:rgba(255,122,26,.35); box-shadow:0 24px 48px -30px rgba(0,0,0,.9); }
+.freight-map__comparison-head h3, .freight-map__estimate-head h3 { color:#FFF3E4; }
+.freight-map__best-price { background:rgba(255,122,26,.12); border-color:rgba(255,122,26,.4); }
+.freight-map__best-price small, .freight-map__best-price strong { color:#FFA552; }
+.freight-map__best-price span { color:#C9AE96; }
+.freight-map__comparison-table { background:#17120E; border-color:#33281F; }
+.freight-map__comparison-row { border-color:#33281F; color:#C9AE96; }
+.freight-map__comparison-row.is-header { background:#1F1813; color:#9A7F69; }
+.freight-map__comparison-row strong { color:#FFF3E4; }
+.freight-map__comparison-row b, .carrier-quote__price b { color:#5BD08A; }
+.freight-map__comparison-row.is-cheapest { background:rgba(255,122,26,.07); }
+.freight-map__covered-badge { background:rgba(91,208,138,.14); color:#5BD08A; }
+.freight-map__unavailable-badge { background:rgba(255,107,74,.14); color:#FF8F75; }
+.freight-map__comparison-empty, .quote-placeholder { background:#1F1813; border-color:#33281F; color:#C9AE96; }
+.freight-quote-results { border-color:#33281F; }
+.product-results button { background:#1F1813; border-color:#33281F; color:#FFF3E4; }
+.product-results small { color:#9A7F69; }
+.selected-product { background:rgba(255,122,26,.06); border-color:#33281F; }
+.selected-product button { color:#FFA552; }
+.carrier-quote { background:rgba(91,208,138,.06); border-color:rgba(91,208,138,.3); }
+.carrier-quote.is-unavailable { background:rgba(242,184,75,.06); border-color:rgba(242,184,75,.25); }
+.carrier-quote span, .carrier-quote__price small, .carrier-quote__total { color:#9A7F69; border-color:#33281F; }
+.maplibregl-popup-content { background:#17120E; color:#FFF3E4; }
+.maplibregl-popup-tip { border-top-color:#17120E !important; border-bottom-color:#17120E !important; }
