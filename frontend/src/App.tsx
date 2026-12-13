@@ -1,5 +1,7 @@
 import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { BookOpen, Bot, Check, ChevronDown, ClipboardList, Copy, Lock, Map as MapIcon, Package, ShieldCheck, TrendingUp, Truck, Volume2 } from 'lucide-react';
+import { BookOpen, Bot, Check, ChevronDown, ClipboardList, Compass, Copy, Lock, Map as MapIcon, Package, ShieldCheck, TrendingUp, Truck, Volume2 } from 'lucide-react';
+import Pili, { Live } from './Pili';
+import Tour, { TourStep } from './Tour';
 import { C, card as themeCard, btn as themeBtn, eyebrow, h1, shadow } from './theme';
 const MapExplorer = lazy(() => import('./MapExplorer'));
 const DeliveryTower = lazy(() => import('./DeliveryTower'));
@@ -65,10 +67,11 @@ const cartoonBtn = (bg: string, color = '#FFFFFF'): React.CSSProperties => ({
   ...themeBtn('ghost'),
   padding: '9px 16px',
   fontSize: 13,
-  background: bg,
-  color,
+  borderRadius: 10,
+  background: bg === '#FFFFFF' ? 'transparent' : bg,
+  color: bg === '#FFFFFF' || color === INK ? C.ink : color,
   border: bg === '#FFFFFF' ? `1px solid ${C.line}` : '1px solid transparent',
-  boxShadow: bg === DROPI_ORANGE ? '0 10px 22px -12px rgba(224,83,59,0.9)' : 'none',
+  boxShadow: bg === DROPI_ORANGE ? '0 12px 26px -12px rgba(255,122,26,0.8)' : 'none',
 });
 
 const pill = (sem: string): React.CSSProperties => ({
@@ -77,7 +80,7 @@ const pill = (sem: string): React.CSSProperties => ({
   borderRadius: 999,
   fontSize: 12,
   fontWeight: 800,
-  background: sem === 'RED' ? C.badBg : sem === 'YELLOW' ? '#FBEBC8' : sem === 'GREEN' ? C.goodBg : C.tint,
+  background: sem === 'RED' ? C.badBg : sem === 'YELLOW' ? C.warnBg : sem === 'GREEN' ? C.goodBg : C.tint,
   color: sem === 'RED' ? C.brandDark : sem === 'GREEN' ? C.good : INK,
 });
 
@@ -130,6 +133,7 @@ export default function App() {
   const [tab, setTab] = useState<Tab>('tower');
   const [showLanding, setShowLanding] = useState(false);
   const [showMore, setShowMore] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
   const [copilotPrompt, setCopilotPrompt] = useState('');
   const [copilotLoading, setCopilotLoading] = useState(false);
   const [copilotRes, setCopilotRes] = useState<{ answer: string; trace: any[]; total_ms: number } | null>(null);
@@ -423,19 +427,44 @@ export default function App() {
   const recPriceRaw = rawMinPrice / Math.max(0.15, 1 - calcMarginPct / 100);
   const recPrice = Math.ceil(recPriceRaw / 1000) * 1000 - 100;
 
+
+  const tourSteps: TourStep[] = [
+    { title: '¡Hola! Soy Pili', mood: 'guino', body: <>Te muestro DropiPilot en un minuto. No necesitas saber de programación: solo dale <strong>Siguiente</strong>. Puedes salir cuando quieras.</> },
+    { target: 'modo', title: 'Demo o tu cuenta', body: <><strong>Demo</strong> muestra pedidos de ejemplo. <strong>Cuenta real</strong> muestra tus pedidos de Dropi y pide una clave, para que nadie más los vea.</> },
+    { target: 'lectura', title: 'Solo mira, no toca', mood: 'orgulloso', body: 'DropiPilot solo lee tu cuenta de Dropi. Nunca crea pedidos, no mueve dinero y oculta los nombres y teléfonos de tus clientes.' },
+    { target: 'hero', title: 'Lo más importante del día', mood: 'sorprendido', before: () => setTab('tower'), body: 'Cuántos pedidos puedes salvar hoy y cuánta plata se devuelve si nadie hace nada. Es lo primero que debes mirar cada mañana.' },
+    { target: 'chips', title: 'Por qué están en riesgo', mood: 'pensando', body: 'Cada etiqueta es un motivo: el pedido espera en la oficina, tiene una novedad, la transportadora no pudo entregar o lleva días quieto.' },
+    { target: 'kpis', title: '¿Cómo te va?', body: 'De cada 100 pedidos que cierran, cuántos llegan al cliente. Y cuántos más entregarías si rescatas la mitad de los que están en riesgo.' },
+    { target: 'rescue', title: 'Tu lista de tareas', body: 'Cada fila es un pedido, ordenado por urgencia. Dice qué hacer: escribirle al cliente, reclamar a la transportadora o confirmar antes de despachar.' },
+    { target: 'whatsapp', title: 'El mensaje ya está escrito', mood: 'feliz', body: <>Toca <strong>WhatsApp</strong> y el mensaje queda copiado. Lo pegas en el chat con tu cliente. En tu cuenta real, márcalo como <strong>Contactado</strong>.</> },
+    { target: 'carrier', title: 'Qué transportadora usar', mood: 'pensando', body: 'Según tus propios pedidos, cuál transportadora entrega más en cada ciudad. Si cambias, entregas más con las mismas ventas.' },
+    { target: 'impact', title: '¿Sirve escribirles?', mood: 'orgulloso', body: 'Aquí ves cuántos pedidos se entregan cuando les escribes frente a cuando no. Así sabes si el esfuerzo vale la pena.' },
+    { target: 'claude', title: 'Tu Claude te ayuda', mood: 'guino', body: <>Toca <strong>Llévalo a tu Claude</strong> y pega el texto en tu Claude. Te devuelve el plan del día y un mensaje distinto para cada pedido. Sin datos de tus clientes.</> },
+    { target: 'skill', title: 'O instálalo una vez', body: 'Descarga la Skill, súbela a tu Claude con el conector de Dropi y pídele: “Arma mi torre de entregas de hoy”. Él lee tus pedidos solo.' },
+    { target: 'tab-pilar2', title: 'Antes de despachar', mood: 'pensando', before: () => setTab('pilar2'), body: 'Antes de enviar un pedido, revisa si ese comprador suele recibir o devolver. Si suele devolver, confírmale primero por WhatsApp.' },
+    { target: 'tab-freight-map', title: 'Mapa de fletes', before: () => setTab('freight-map'), body: 'Cuánto cuesta enviar a cada ciudad y qué transportadoras llegan con pago contraentrega.' },
+    { title: '¡Listo, ya sabes usarlo!', mood: 'orgulloso', before: () => setTab('tower'), body: 'Cada mañana: mira cuántos pedidos puedes salvar, escríbeles con el mensaje listo y márcalos. Repite el recorrido cuando quieras desde “Recorrido guiado”.' },
+  ];
+
   if (showLanding) {
     return (
       <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: '40px 18px' }}>
         <div style={{ maxWidth: 760, width: '100%' }}>
-          <Wordmark />
-          <h1 style={{ ...h1, fontSize: 'clamp(40px, 7vw, 68px)', marginTop: 28 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 16 }}>
+            <Wordmark />
+            <div className="dp-bob" style={{ marginRight: 8 }}><Pili size={120} mood="feliz" /></div>
+          </div>
+          <h1 style={{ ...h1, fontSize: 'clamp(40px, 7vw, 68px)', marginTop: 12 }}>
             Salva los pedidos<br /><span style={{ color: C.brand }}>que se iban a devolver.</span>
           </h1>
           <p style={{ fontSize: 19, fontWeight: 700, color: C.inkSoft, lineHeight: 1.45, margin: '18px 0 0', maxWidth: 600 }}>
             DropiPilot lee tus pedidos con el MCP oficial de Dropi y te dice a quién escribirle hoy. Tu Claude te da el mensaje.
           </p>
           <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 28 }}>
-            <button type="button" onClick={() => { setShowLanding(false); setDemoMode(true); }} style={{ ...themeBtn('primary'), fontSize: 16, padding: '15px 26px' }}>
+            <button type="button" onClick={() => { setShowLanding(false); setDemoMode(true); setTab('tower'); setTourOpen(true); }} style={{ ...themeBtn('primary'), fontSize: 16, padding: '15px 26px' }}>
+              <Live kind="twinkle"><Compass size={18} /></Live> Hacer el recorrido guiado
+            </button>
+            <button type="button" onClick={() => { setShowLanding(false); setDemoMode(true); }} style={{ ...themeBtn('ghost'), fontSize: 16, padding: '15px 26px' }}>
               Ver la demo
             </button>
             <button type="button" onClick={() => { setShowLanding(false); setShowAccess(true); }} style={{ ...themeBtn('ghost'), fontSize: 16, padding: '15px 26px' }}>
@@ -467,18 +496,21 @@ export default function App() {
         </button>
         <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
           <span title={connected ? 'Conectado al MCP oficial de Dropi' : 'Sin conexión a Dropi'} style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 13, fontWeight: 800, color: C.inkSoft }}>
-            <span style={{ width: 8, height: 8, borderRadius: 99, background: connected ? C.good : C.gold }} /> {exchanging ? 'Conectando…' : connected ? 'Dropi conectado' : 'Dropi sin conectar'}
+            <span className={connected ? 'dp-live-dot-good' : undefined} style={{ width: 8, height: 8, borderRadius: 99, background: connected ? C.good : C.gold }} /> {exchanging ? 'Conectando…' : connected ? 'Dropi conectado' : 'Dropi sin conectar'}
           </span>
-          <span title="DropiPilot solo consulta Dropi. Los pedidos los crea una persona en Dropi." style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 800, color: C.inkSoft }}>
+          <span data-tour="lectura" title="DropiPilot solo consulta Dropi. Los pedidos los crea una persona en Dropi." style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 800, color: C.inkSoft }}>
             <Lock size={13} /> Solo lectura
           </span>
-          <div role="group" aria-label="Modo" style={{ display: 'inline-flex', background: C.white, border: `1px solid ${C.line}`, borderRadius: 999, padding: 4 }}>
+          <button type="button" onClick={() => { setTab('tower'); setTourOpen(true); }} style={{ ...themeBtn('soft'), padding: '8px 14px', fontSize: 13 }}>
+            <Live kind="twinkle"><Compass size={15} color={C.brandLight} /></Live> Recorrido guiado
+          </button>
+          <div data-tour="modo" role="group" aria-label="Modo" style={{ display: 'inline-flex', background: C.card, border: `1px solid ${C.line}`, borderRadius: 12, padding: 4 }}>
             {[['demo', 'Demo'], ['real', 'Cuenta real']].map(([id, label]) => {
               const active = (id === 'demo') === demoMode;
               return (
                 <button key={id} type="button" onClick={() => {
                   if (id === 'real') { if (!authenticated) { setShowAccess(true); return; } setDemoMode(false); } else { setDemoMode(true); }
-                }} style={{ border: 'none', cursor: 'pointer', borderRadius: 999, padding: '7px 14px', fontWeight: 800, fontSize: 13, background: active ? C.ink : 'transparent', color: active ? C.cream : C.inkSoft }}>
+                }} style={{ border: 'none', cursor: 'pointer', borderRadius: 9, padding: '7px 14px', fontWeight: 800, fontSize: 13, background: active ? C.brand : 'transparent', color: active ? '#FFFFFF' : C.inkSoft }}>
                   {label}
                 </button>
               );
@@ -486,6 +518,7 @@ export default function App() {
           </div>
         </div>
       </header>
+      <Tour steps={tourSteps} open={tourOpen} onClose={() => setTourOpen(false)} />
 
       {showAccess && (
         <form
@@ -502,7 +535,7 @@ export default function App() {
         </form>
       )}
 
-      <nav style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 22, alignItems: 'center' }}>
+      <nav data-tour="tabs" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 22, alignItems: 'center' }}>
         {([
           ['tower', 'Torre de entregas', Truck, true],
           ['pilar2', 'Antes de despachar', ShieldCheck, true],
@@ -516,12 +549,12 @@ export default function App() {
         ] as Array<[Tab, string, any, boolean]>).filter(([id, , , primary]) => primary || showMore || tab === id).map(([id, label, Icon]) => {
           const active = tab === id;
           return (
-            <button key={id} type="button" onClick={() => setTab(id)} style={{
-              display: 'inline-flex', alignItems: 'center', gap: 7, cursor: 'pointer', borderRadius: 999, padding: '9px 16px', fontWeight: 800, fontSize: 14,
-              border: active ? '1px solid transparent' : `1px solid ${C.line}`, background: active ? C.brand : C.white, color: active ? C.white : C.ink,
-              boxShadow: active ? '0 10px 22px -12px rgba(224,83,59,0.9)' : 'none',
+            <button key={id} data-tour={`tab-${id}`} type="button" onClick={() => setTab(id)} style={{
+              display: 'inline-flex', alignItems: 'center', gap: 7, cursor: 'pointer', borderRadius: 12, padding: '9px 16px', fontWeight: 800, fontSize: 14,
+              border: active ? '1px solid transparent' : `1px solid ${C.line}`, background: active ? C.brand : C.card, color: active ? '#FFFFFF' : C.ink,
+              boxShadow: active ? '0 12px 26px -12px rgba(255,122,26,0.8)' : 'none',
             }}>
-              <Icon size={15} strokeWidth={2.4} /> {label}
+              <Live kind={active ? (id === 'tower' ? 'drive' : 'bob') : 'none'}><Icon size={15} strokeWidth={2.4} /></Live> {label}
             </button>
           );
         })}
@@ -625,7 +658,7 @@ export default function App() {
                 </div>
                 <div style={{ display: 'grid', gap: 8 }}>
                   {copilotRes.trace?.map((t) => (
-                    <div key={t.step} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '8px 12px', borderRadius: 10, background: C.ink, color: C.creamSoft, fontSize: 12 }}>
+                    <div key={t.step} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '8px 12px', borderRadius: 10, background: C.bg, color: C.ink, fontSize: 12 }}>
                       <span style={{ padding: '2px 8px', borderRadius: 999, fontWeight: 800, background: t.status === 'BLOCKED' ? C.brand : C.goodBg, color: C.ink }}>
                         {t.status}
                       </span>
@@ -659,7 +692,7 @@ export default function App() {
               />
             </div>
 
-            <div style={{ display: 'flex', gap: 8, alignItems: 'end', flexWrap: 'wrap', marginTop: 14, padding: 12, border: `1px solid ${C.line}`, borderRadius: 14, background: C.creamSoft }}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'end', flexWrap: 'wrap', marginTop: 14, padding: 12, border: `1px solid ${C.line}`, borderRadius: 10, background: C.creamSoft }}>
               {[7, 30, 90, 180].map((days) => (
                 <button
                   key={days}
@@ -680,11 +713,11 @@ export default function App() {
               ))}
               <label style={{ display: 'grid', gap: 4, fontSize: 11, fontWeight: 800, color: C.inkSoft }}>
                 Desde
-                <input type="date" value={ordersFromDate} max={ordersUntilDate} onChange={(e) => { setOrdersPreset(null); setOrdersFromDate(e.target.value); }} style={{ padding: '8px 10px', borderRadius: 9, border: `1px solid ${C.line}`, background: '#FFFFFF' }} />
+                <input type="date" value={ordersFromDate} max={ordersUntilDate} onChange={(e) => { setOrdersPreset(null); setOrdersFromDate(e.target.value); }} style={{ padding: '8px 10px', borderRadius: 9, border: `1px solid ${C.line}`, background: C.card }} />
               </label>
               <label style={{ display: 'grid', gap: 4, fontSize: 11, fontWeight: 800, color: C.inkSoft }}>
                 Hasta
-                <input type="date" value={ordersUntilDate} min={ordersFromDate} max={isoLocalDate(new Date())} onChange={(e) => { setOrdersPreset(null); setOrdersUntilDate(e.target.value); }} style={{ padding: '8px 10px', borderRadius: 9, border: `1px solid ${C.line}`, background: '#FFFFFF' }} />
+                <input type="date" value={ordersUntilDate} min={ordersFromDate} max={isoLocalDate(new Date())} onChange={(e) => { setOrdersPreset(null); setOrdersUntilDate(e.target.value); }} style={{ padding: '8px 10px', borderRadius: 9, border: `1px solid ${C.line}`, background: C.card }} />
               </label>
               <button type="button" disabled={ordersLoading || !ordersFromDate || !ordersUntilDate} onClick={() => { setOrdersPreset(null); void loadOrders(demoMode); }} style={cartoonBtn(DROPI_ORANGE, '#FFFFFF')}>
                 {ordersLoading ? 'Cargando pedidos…' : 'Consultar rango'}
@@ -692,7 +725,7 @@ export default function App() {
             </div>
 
             {ordersError && (
-              <div role="status" style={{ marginTop: 10, padding: '10px 12px', borderRadius: 10, border: '2px solid #F59E0B', background: C.creamSoft, color: '#78350F', fontWeight: 700, fontSize: 13 }}>
+              <div role="status" style={{ marginTop: 10, padding: '10px 12px', borderRadius: 10, border: `1px solid ${C.gold}`, background: C.warnBg, color: C.gold, fontWeight: 700, fontSize: 13 }}>
                 {ordersError}
               </div>
             )}
@@ -818,7 +851,7 @@ export default function App() {
 
               {selectedOrder.order && (
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 14, marginTop: 14 }}>
-                  <div style={{ padding: 14, borderRadius: 14, background: C.creamSoft, border: `1px solid ${C.line}` }}>
+                  <div style={{ padding: 14, borderRadius: 10, background: C.creamSoft, border: `1px solid ${C.line}` }}>
                     <div style={{ fontSize: 11, fontWeight: 900, color: C.muted, marginBottom: 6 }}>CLIENTE Y ENTREGA</div>
                     <div style={{ fontWeight: 800, fontSize: 15 }}>{selectedOrder.order.customer?.name || '—'}</div>
                     <div style={{ fontSize: 13, marginTop: 4 }}>📞 {selectedOrder.order.customer?.phone || '—'}</div>
@@ -827,7 +860,7 @@ export default function App() {
                     <div style={{ fontSize: 11, color: C.muted, marginTop: 8 }}>Datos del comprador ocultos. Para contactarlo, abre el pedido en Dropi.</div>
                   </div>
 
-                  <div style={{ padding: 14, borderRadius: 14, background: C.creamSoft, border: `1px solid ${C.line}` }}>
+                  <div style={{ padding: 14, borderRadius: 10, background: C.creamSoft, border: `1px solid ${C.line}` }}>
                     <div style={{ fontSize: 11, fontWeight: 900, color: C.muted, marginBottom: 6 }}>PRODUCTOS Y RECAUDO</div>
                     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
                       <thead>
@@ -860,7 +893,7 @@ export default function App() {
                   : [];
                 const historyState = selectedOrder.order.shipment_history_state;
                 return (
-                  <section style={{ marginTop: 14, padding: 16, borderRadius: 14, background: C.creamSoft, border: `1px solid ${C.line}` }}>
+                  <section style={{ marginTop: 14, padding: 16, borderRadius: 10, background: C.creamSoft, border: `1px solid ${C.line}` }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' }}>
                       <div>
                         <div style={{ fontSize: 11, fontWeight: 900, color: C.muted }}>SEGUIMIENTO DEL ENVÍO</div>
@@ -903,7 +936,7 @@ export default function App() {
                         })}
                       </ol>
                     ) : (
-                      <div style={{ borderRadius: 10, background: '#FFFFFF', padding: 12, color: C.inkSoft, fontSize: 12 }}>
+                      <div style={{ borderRadius: 10, background: C.card, padding: 12, color: C.inkSoft, fontSize: 12 }}>
                         {historyState === 'unavailable'
                           ? 'No se pudo consultar el historial persistido en este momento.'
                           : historyState === 'demo'
@@ -920,7 +953,7 @@ export default function App() {
                   {showRawOrder ? 'Ocultar TOON Raw' : 'Ver TOON Raw'}
                 </button>
                 {showRawOrder && (
-                  <pre style={{ marginTop: 10, background: C.ink, padding: 14, borderRadius: 14, border: `1px solid ${C.line}`, color: C.goodBg, overflowX: 'auto', fontSize: 12 }}>
+                  <pre style={{ marginTop: 10, background: C.bg, padding: 14, borderRadius: 10, border: `1px solid ${C.line}`, color: C.good, overflowX: 'auto', fontSize: 12 }}>
                     {selectedOrder.raw}
                   </pre>
                 )}
@@ -1017,18 +1050,18 @@ export default function App() {
             <p style={{ color: C.inkSoft, margin: '6px 0 14px', lineHeight: 1.55 }}>
               Revisa el historial de entregas y devoluciones del comprador antes de generar la guía. El semáforo es una señal para decidir si conviene confirmar el pedido; no predice ni garantiza el resultado.
             </p>
-            <div role="status" style={{ padding: 12, borderRadius: 12, border: '2px solid #CBD5E1', background: preDispatchMode === 'demo' ? '#FBEBC8' : C.creamSoft, fontSize: 13 }}>
+            <div role="status" style={{ padding: 12, borderRadius: 12, border: '2px solid #CBD5E1', background: preDispatchMode === 'demo' ? C.warnBg : C.creamSoft, fontSize: 13 }}>
               {preDispatchMode === 'demo' ? 'Demostración: los datos que ves son ejemplos, no pedidos de tu cuenta.' : preDispatchMode === 'live' ? 'Cuenta Dropi: solo aparecen pedidos que siguen en estado Pendiente.' : preDispatchMode === 'loading' ? 'Consultando pedidos pendientes en Dropi…' : preDispatchWarning || 'No hay datos disponibles.'}
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))', gap: 10, marginTop: 14 }}>
               {[
                 ['Pendientes revisados', preDispatch.length, C.tint],
                 ['Riesgo alto', redCount, C.badBg],
-                ['Confirmar primero', yellowCount, '#FBEBC8'],
+                ['Confirmar primero', yellowCount, C.warnBg],
                 ['Riesgo histórico bajo', greenCount, C.goodBg],
                 ['Sin historial', unknownCount, C.line],
               ].map(([label, value, bg]) => (
-                <div key={String(label)} style={{ padding: 12, borderRadius: 14, background: String(bg), border: `1px solid ${C.line}` }}>
+                <div key={String(label)} style={{ padding: 12, borderRadius: 10, background: String(bg), border: `1px solid ${C.line}` }}>
                   <div style={{ fontSize: 11, fontWeight: 800 }}>{label}</div>
                   <div style={{ fontSize: 22, fontWeight: 900, marginTop: 3 }}>{value}</div>
                 </div>
@@ -1053,7 +1086,7 @@ export default function App() {
             </div>
             {phoneError && <p role="alert" style={{ color: C.brandDark, fontSize: 13, fontWeight: 700 }}>{phoneError}</p>}
             {phoneResult && (
-              <div style={{ marginTop: 14, padding: 14, borderRadius: 14, background: C.creamSoft, border: `1px solid ${C.line}`, fontSize: 13 }}>
+              <div style={{ marginTop: 14, padding: 14, borderRadius: 10, background: C.creamSoft, border: `1px solid ${C.line}`, fontSize: 13 }}>
                 <span style={pill(phoneResult.semaphore)}>{semaphoreLabel(phoneResult.semaphore)}</span>{' '}
                 <strong>{phoneResult.phone_masked}</strong>
                 {phoneResult.has_history ? (
@@ -1105,7 +1138,7 @@ export default function App() {
             <p style={{ color: C.inkSoft, margin: '6px 0 14px', lineHeight: 1.55 }}>
               Los pedidos y sus estados vienen de Dropi. Para estimar el resultado usamos supuestos iniciales editables: producto 36%, flete entregado $18.000 y devuelto $19.000 por pedido. Dropi no entrega aquí los costos reales por pedido. El cálculo tampoco incluye impuestos, comisiones ni otros gastos. La pauta la ingresas tú; no está sincronizada con Meta Ads.
             </p>
-            <div role="status" style={{ padding: 12, borderRadius: 12, border: '2px solid #CBD5E1', background: pnlMode === 'demo' ? '#FBEBC8' : C.creamSoft, fontSize: 13, marginBottom: 14 }}>
+            <div role="status" style={{ padding: 12, borderRadius: 12, border: '2px solid #CBD5E1', background: pnlMode === 'demo' ? C.warnBg : C.creamSoft, fontSize: 13, marginBottom: 14 }}>
               {pnlMode === 'demo' ? 'Demostración: pedidos y cifras fijas de ejemplo; no corresponden a ventas reales. Los filtros y costos editables se aplican al consultar la Cuenta Dropi.' : pnlMode === 'live' ? 'Cuenta Dropi: se cuentan pedidos entregados y devueltos. Los demás estados quedan fuera de la tasa de entrega.' : pnlMode === 'partial' ? pnlWarning || 'Dropi devolvió solo una parte del periodo consultado.' : pnlMode === 'loading' ? 'Cargando pedidos y calculando el periodo…' : pnlWarning || 'No hay resultados para mostrar.'}
             </div>
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 16 }}>
@@ -1126,11 +1159,11 @@ export default function App() {
                     ['Entregados / devueltos', `${pnl.delivered} / ${pnl.returned}`, C.tint],
                     ['Entrega entre pedidos cerrados', (pnl.closed_orders ?? (Number(pnl.delivered || 0) + Number(pnl.returned || 0))) > 0 ? `${pnl.effectiveness_pct}%` : 'Sin pedidos cerrados', C.goodBg],
                     ['Ventas entregadas (brutas)', cop(pnl.gross_revenue_cop), C.tint],
-                    ['Resultado estimado', cop(pnl.estimated_net_profit_cop ?? pnl.net_profit_cop), '#FBEBC8'],
-                    ['ROAS indicativo', pnl.roas_ads == null ? 'Ingresa la pauta' : `${pnl.roas_ads}x`, '#E9D5FF'],
+                    ['Resultado estimado', cop(pnl.estimated_net_profit_cop ?? pnl.net_profit_cop), C.warnBg],
+                    ['ROAS indicativo', pnl.roas_ads == null ? 'Ingresa la pauta' : `${pnl.roas_ads}x`, C.tint],
                     ['Margen estimado', pnl.estimated_net_margin_pct == null && pnl.real_net_margin_pct == null ? '—' : `${pnl.estimated_net_margin_pct ?? pnl.real_net_margin_pct}%`, C.badBg],
                   ].map(([label, value, bg]) => (
-                    <div key={String(label)} style={{ padding: 14, borderRadius: 16, background: String(bg), border: `1px solid ${C.line}` }}>
+                    <div key={String(label)} style={{ padding: 14, borderRadius: 12, background: String(bg), border: `1px solid ${C.line}` }}>
                       <div style={{ fontSize: 11, fontWeight: 800 }}>{label}</div>
                       <div style={{ fontSize: 18, fontWeight: 900, marginTop: 5 }}>{value}</div>
                     </div>
@@ -1181,7 +1214,7 @@ export default function App() {
             <div style={{ marginBottom: 14 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
                 <div>
-                  <h2 style={{ margin: 0, fontSize: 20, fontWeight: 900 }}>Pilar 4 · Catálogo Dropi ({stock.length})</h2>
+                  <h2 style={{ margin: 0, fontSize: 20, fontWeight: 900 }}>Catálogo Dropi ({stock.length})</h2>
                   <p style={{ margin: '2px 0 0', fontSize: 12, color: C.inkSoft }}>
                     Busca por nombre, SKU o ID y filtra por categoría, rango de precio o stock disponible.
                   </p>
@@ -1210,16 +1243,16 @@ export default function App() {
                     setSearchingProds(false);
                   }
                 }}
-                style={{ display: 'flex', flexDirection: 'column', gap: 8, background: C.creamSoft, border: `1px solid ${C.line}`, borderRadius: 14, padding: 12 }}
+                style={{ display: 'flex', flexDirection: 'column', gap: 8, background: C.creamSoft, border: `1px solid ${C.line}`, borderRadius: 10, padding: 12 }}
               >
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                   <input
                     value={prodQuery}
                     onChange={(e) => setProdQuery(e.target.value)}
                     placeholder="Buscar por nombre, SKU o ID (ej: her loss, triciclo, 2024557)..."
-                    style={{ flex: 1, minWidth: 220, padding: '9px 12px', borderRadius: 10, border: `1px solid ${C.line}`, background: '#FFFFFF', fontWeight: 600 }}
+                    style={{ flex: 1, minWidth: 220, padding: '9px 12px', borderRadius: 10, border: `1px solid ${C.line}`, background: C.card, fontWeight: 600 }}
                   />
-                  <div style={{ display: 'inline-flex', border: `1px solid ${C.line}`, borderRadius: 10, overflow: 'hidden', background: '#FFFFFF' }}>
+                  <div style={{ display: 'inline-flex', border: `1px solid ${C.line}`, borderRadius: 10, overflow: 'hidden', background: C.card }}>
                     <button
                       type="button"
                       onClick={() => setProdById(false)}
@@ -1256,7 +1289,7 @@ export default function App() {
                   <select
                     value={prodCat}
                     onChange={(e) => setProdCat(e.target.value)}
-                    style={{ padding: '7px 10px', borderRadius: 10, border: `1px solid ${C.line}`, background: '#FFFFFF', fontWeight: 600, fontSize: 12 }}
+                    style={{ padding: '7px 10px', borderRadius: 10, border: `1px solid ${C.line}`, background: C.card, fontWeight: 600, fontSize: 12 }}
                   >
                     <option value="">Todas las categorías</option>
                     {['Belleza', 'Hogar', 'Tecnologia', 'Moda', 'Salud', 'Bienestar', 'Deportes', 'Jugueteria', 'Cocina', 'Herramientas', 'Sex Shop', 'Vehículos', 'Mascotas'].map((c) => (
@@ -1268,14 +1301,14 @@ export default function App() {
                     value={prodMinPrice}
                     onChange={(e) => setProdMinPrice(e.target.value)}
                     placeholder="Precio mín ($)"
-                    style={{ width: 125, padding: '7px 10px', borderRadius: 10, border: `1px solid ${C.line}`, background: '#FFFFFF', fontWeight: 600, fontSize: 12 }}
+                    style={{ width: 125, padding: '7px 10px', borderRadius: 10, border: `1px solid ${C.line}`, background: C.card, fontWeight: 600, fontSize: 12 }}
                   />
                   <input
                     type="number"
                     value={prodMaxPrice}
                     onChange={(e) => setProdMaxPrice(e.target.value)}
                     placeholder="Precio máx ($)"
-                    style={{ width: 125, padding: '7px 10px', borderRadius: 10, border: `1px solid ${C.line}`, background: '#FFFFFF', fontWeight: 600, fontSize: 12 }}
+                    style={{ width: 125, padding: '7px 10px', borderRadius: 10, border: `1px solid ${C.line}`, background: C.card, fontWeight: 600, fontSize: 12 }}
                   />
                   <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 800, cursor: 'pointer', padding: '4px 8px' }}>
                     <input
@@ -1325,10 +1358,10 @@ export default function App() {
                       setSelectedImgIdx(0);
                       setSelectedProduct(s);
                     }}
-                    style={{ border: `1px solid ${C.line}`, borderRadius: 16, background: C.creamSoft, boxShadow: shadow, overflow: 'hidden', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', cursor: 'pointer' }}
+                    style={{ border: `1px solid ${C.line}`, borderRadius: 12, background: C.creamSoft, boxShadow: shadow, overflow: 'hidden', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', cursor: 'pointer' }}
                   >
                     <div>
-                      <div style={{ height: 150, background: '#FFFFFF', borderBottom: `1px solid ${C.line}`, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', position: 'relative' }}>
+                      <div style={{ height: 150, background: C.card, borderBottom: `1px solid ${C.line}`, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', position: 'relative' }}>
                         <ProductImage product={s} alt={s.name} size={40} imageStyle={{ width: '100%', height: '100%', objectFit: 'contain', padding: 8 }} />
                         <span style={{ ...pill(s.status === 'CRITICAL' ? 'RED' : s.status === 'LOW_STOCK' ? 'YELLOW' : 'GREEN'), position: 'absolute', top: 8, right: 8 }}>
                           {s.stock} uds
@@ -1381,9 +1414,9 @@ export default function App() {
                 >
                   <div
                     onClick={(e) => e.stopPropagation()}
-                    style={{ width: '100%', maxWidth: 520, background: C.creamSoft, border: `1px solid ${C.line}`, borderRadius: 20, boxShadow: shadow, overflow: 'hidden' }}
+                    style={{ width: '100%', maxWidth: 520, background: C.creamSoft, border: `1px solid ${C.line}`, borderRadius: 10, boxShadow: shadow, overflow: 'hidden' }}
                   >
-                    <div style={{ height: 240, background: '#FFFFFF', borderBottom: `1px solid ${C.line}`, display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative', padding: 16 }}>
+                    <div style={{ height: 240, background: C.card, borderBottom: `1px solid ${C.line}`, display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative', padding: 16 }}>
                       <ProductImage product={{ image_url: activeImg }} alt={selectedProduct.name} size={56} imageStyle={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
                       <span style={{ ...pill(selectedProduct.status === 'CRITICAL' ? 'RED' : selectedProduct.status === 'LOW_STOCK' ? 'YELLOW' : 'GREEN'), position: 'absolute', top: 12, left: 12 }}>
                         {selectedProduct.stock} uds disponibles
@@ -1397,7 +1430,7 @@ export default function App() {
                       </button>
                     </div>
                     {imgs.length > 1 && (
-                      <div style={{ display: 'flex', gap: 8, padding: '10px 16px', background: '#FFFFFF', borderBottom: `1px solid ${C.line}`, overflowX: 'auto' }}>
+                      <div style={{ display: 'flex', gap: 8, padding: '10px 16px', background: C.card, borderBottom: `1px solid ${C.line}`, overflowX: 'auto' }}>
                         {imgs.map((url, idx) => (
                           <button
                             key={url + idx}
@@ -1406,7 +1439,7 @@ export default function App() {
                             style={{
                               width: 52, height: 52, padding: 2, borderRadius: 10, cursor: 'pointer', flexShrink: 0,
                               border: idx === selectedImgIdx ? `3px solid ${DROPI_ORANGE}` : `2px solid ${INK}`,
-                              background: '#FFFFFF', overflow: 'hidden'
+                              background: C.card, overflow: 'hidden'
                             }}
                           >
                             <img src={url} alt="" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
@@ -1422,20 +1455,20 @@ export default function App() {
                         {selectedProduct.name}
                       </h3>
                       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 16 }}>
-                        <div style={{ background: '#FFFFFF', border: `1px solid ${C.line}`, borderRadius: 12, padding: '10px 12px' }}>
+                        <div style={{ background: C.card, border: `1px solid ${C.line}`, borderRadius: 12, padding: '10px 12px' }}>
                           <div style={{ fontSize: 11, fontWeight: 800, color: C.muted }}>PRECIO PROVEEDOR</div>
                           <div style={{ fontSize: 18, fontWeight: 900 }}>${sp.toLocaleString()} COP</div>
                         </div>
-                        <div style={{ background: '#FFFFFF', border: `1px solid ${C.line}`, borderRadius: 12, padding: '10px 12px' }}>
+                        <div style={{ background: C.card, border: `1px solid ${C.line}`, borderRadius: 12, padding: '10px 12px' }}>
                           <div style={{ fontSize: 11, fontWeight: 800, color: C.muted }}>PRECIO SUGERIDO</div>
                           <div style={{ fontSize: 18, fontWeight: 900 }}>${sug.toLocaleString()} COP</div>
                         </div>
-                        <div style={{ background: '#DCFCE7', border: `1px solid ${C.line}`, borderRadius: 12, padding: '10px 12px' }}>
-                          <div style={{ fontSize: 11, fontWeight: 800, color: '#166534' }}>MARGEN BRUTO</div>
+                        <div style={{ background: C.goodBg, border: `1px solid ${C.line}`, borderRadius: 12, padding: '10px 12px' }}>
+                          <div style={{ fontSize: 11, fontWeight: 800, color: C.good }}>MARGEN BRUTO</div>
                           <div style={{ fontSize: 18, fontWeight: 900, color: C.good }}>+${margin.toLocaleString()} ({marginPct}%)</div>
                         </div>
-                        <div style={{ background: '#FBEBC8', border: `1px solid ${C.line}`, borderRadius: 12, padding: '10px 12px' }}>
-                          <div style={{ fontSize: 11, fontWeight: 800, color: '#854D0E' }}>ESTADO STOCK</div>
+                        <div style={{ background: C.warnBg, border: `1px solid ${C.line}`, borderRadius: 12, padding: '10px 12px' }}>
+                          <div style={{ fontSize: 11, fontWeight: 800, color: C.gold }}>ESTADO STOCK</div>
                           <div style={{ fontSize: 16, fontWeight: 900 }}>{selectedProduct.status || 'OK'}</div>
                         </div>
                       </div>
@@ -1512,7 +1545,7 @@ export default function App() {
                 <div style={{ fontSize: 11 }}>UTILIDAD NETA / PEDIDO</div>
                 <div style={{ fontSize: 20 }}>${comboExpectedNet.toLocaleString()} COP</div>
               </div>
-              <div style={{ padding: '12px 14px', borderRadius: 12, background: '#FBEBC8', border: `1px solid ${C.line}`, fontWeight: 900 }}>
+              <div style={{ padding: '12px 14px', borderRadius: 12, background: C.warnBg, border: `1px solid ${C.line}`, fontWeight: 900 }}>
                 <div style={{ fontSize: 11 }}>ROAS BREAK-EVEN</div>
                 <div style={{ fontSize: 20 }}>{comboBreakEvenRoas}x</div>
               </div>
@@ -1573,7 +1606,7 @@ export default function App() {
 
         return (
           <div style={cartoonCard}>
-            <h2 style={{ marginTop: 0, fontSize: 20, fontWeight: 900 }}>Pilar 5 · Dev Hub Swagger Live &amp; MCP Wrapper</h2>
+            <h2 style={{ marginTop: 0, fontSize: 20, fontWeight: 900 }}>Dev Hub Swagger Live &amp; MCP Wrapper</h2>
             <div style={{ padding: 12, borderRadius: 12, background: C.creamSoft, border: `1px solid ${C.line}`, marginBottom: 14, fontSize: 13 }}>
               <strong>Endpoint MCP Wrapper (Claude / Cursor / ChatGPT):</strong>{' '}
               <code>{`${window.location.origin}/mcp`}</code>
@@ -1601,7 +1634,7 @@ export default function App() {
             {TOOL_NOTES[swaggerTool] && (
               <div style={{
                 padding: '8px 12px', borderRadius: 10, marginBottom: 12, fontSize: 12, fontWeight: 700,
-                background: swaggerTool === 'list_products' ? '#FBEBC8' : C.tint,
+                background: swaggerTool === 'list_products' ? C.warnBg : C.tint,
                 border: `1px solid ${C.line}`,
               }}>
                 {TOOL_NOTES[swaggerTool]}
@@ -1651,11 +1684,11 @@ export default function App() {
               value={swaggerArgs}
               onChange={(e) => setSwaggerArgs(e.target.value)}
               rows={5}
-              style={{ width: '100%', marginTop: 12, background: C.ink, padding: 14, borderRadius: 14, border: `1px solid ${C.line}`, color: C.creamSoft, fontFamily: 'monospace', fontSize: 12 }}
+              style={{ width: '100%', marginTop: 12, background: C.bg, padding: 14, borderRadius: 10, border: `1px solid ${C.line}`, color: C.ink, fontFamily: 'monospace', fontSize: 12 }}
             />
 
             {swaggerOut && parsedTbl && !swaggerViewRaw && (
-              <div style={{ marginTop: 12, overflowX: 'auto', maxHeight: 340, overflowY: 'auto', border: `1px solid ${C.line}`, borderRadius: 14 }}>
+              <div style={{ marginTop: 12, overflowX: 'auto', maxHeight: 340, overflowY: 'auto', border: `1px solid ${C.line}`, borderRadius: 10 }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
                   <thead>
                     <tr style={{ background: C.creamSoft, borderBottom: `1px solid ${C.line}`, textAlign: 'left' }}>
@@ -1676,8 +1709,8 @@ export default function App() {
             {swaggerOut && productCards && !swaggerViewRaw && (
               <div style={{ marginTop: 12, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: 12, maxHeight: 460, overflowY: 'auto', padding: 4 }}>
                 {productCards.map((pc, idx) => (
-                  <div key={idx} style={{ border: `1px solid ${C.line}`, borderRadius: 14, background: C.creamSoft, overflow: 'hidden' }}>
-                    <div style={{ height: 120, background: '#FFFFFF', borderBottom: `1px solid ${C.line}`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <div key={idx} style={{ border: `1px solid ${C.line}`, borderRadius: 10, background: C.creamSoft, overflow: 'hidden' }}>
+                    <div style={{ height: 120, background: C.card, borderBottom: `1px solid ${C.line}`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                       {pc.img ? <img src={pc.img} alt={pc.name} style={{ width: '100%', height: '100%', objectFit: 'contain', padding: 6 }} /> : <Package size={32} color="#94A3B8" />}
                     </div>
                     <div style={{ padding: 10, fontSize: 12 }}>
@@ -1691,7 +1724,7 @@ export default function App() {
             )}
 
             {swaggerOut && (!parsedTbl && !productCards || swaggerViewRaw) && (
-              <pre style={{ marginTop: 12, background: C.ink, padding: 14, borderRadius: 14, border: `1px solid ${C.line}`, overflowX: 'auto', fontSize: 12, color: C.goodBg, maxHeight: 300 }}>
+              <pre style={{ marginTop: 12, background: C.bg, padding: 14, borderRadius: 10, border: `1px solid ${C.line}`, overflowX: 'auto', fontSize: 12, color: C.good, maxHeight: 300 }}>
                 {swaggerOut}
               </pre>
             )}
@@ -1705,12 +1738,12 @@ export default function App() {
 function Wordmark() {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-      <div style={{ width: 44, height: 44, borderRadius: 14, background: C.brand, display: 'grid', placeItems: 'center', boxShadow: '0 10px 22px -12px rgba(224,83,59,0.9)' }}>
-        <Truck size={22} color={C.cream} strokeWidth={2.6} />
+      <div style={{ width: 52, height: 52, display: 'grid', placeItems: 'center' }}>
+        <Pili size={54} mood="guino" />
       </div>
       <div>
         <div style={{ fontSize: 26, fontWeight: 900, letterSpacing: '-0.03em', lineHeight: 1, color: C.ink }}>dropipilot</div>
-        <span style={{ ...eyebrow(), marginTop: 5, fontSize: 9.5 }}>Hackatón Dropi 2026</span>
+        <span style={{ ...eyebrow(), marginTop: 6, fontSize: 9.5 }}>Hackatón Dropi 2026</span>
       </div>
     </div>
   );

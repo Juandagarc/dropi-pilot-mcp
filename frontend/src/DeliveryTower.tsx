@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Copy, Download, ExternalLink, RefreshCw, Sparkles } from 'lucide-react';
 import { C, card, btn, eyebrow, h1, muted, shadowStrong } from './theme';
+import Pili, { Live } from './Pili';
 
 const cop = (n?: number | null) => `$${Math.round(n || 0).toLocaleString('es-CO')}`;
 const pct = (n?: number | null) => (n === null || n === undefined ? '—' : `${n.toLocaleString('es-CO')}%`);
@@ -118,20 +119,20 @@ export default function DeliveryTower({ demo }: { demo: boolean }) {
   return (
     <div style={{ display: 'grid', gap: 20 }}>
       {/* Héroe: lo único que hay que entender en 3 segundos */}
-      <section style={{ background: `radial-gradient(120% 140% at 0% 0%, ${C.brandLight} 0%, ${C.brand} 45%, ${C.brandDark} 100%)`, color: C.white, borderRadius: 32, padding: '30px 32px', boxShadow: shadowStrong, position: 'relative', overflow: 'hidden' }}>
+      <section data-tour="hero" className="dp-rise" style={{ background: `radial-gradient(120% 140% at 0% 0%, ${C.brandLight} 0%, ${C.brand} 45%, ${C.brandDark} 100%)`, color: '#FFFFFF', borderRadius: 20, padding: '30px 32px', boxShadow: shadowStrong, position: 'relative', overflow: 'hidden' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', gap: 20, flexWrap: 'wrap', alignItems: 'flex-start' }}>
           <div style={{ flex: '1 1 420px' }}>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <span style={eyebrow()}>Torre de entregas</span>
-              {k?.as_of && <span style={eyebrow('rgba(255,243,228,0.18)', C.cream)}>Corte {fecha(k.as_of)}</span>}
-              {tower?.mode === 'demo' && <span style={eyebrow(C.goldLight, C.ink)}>Datos ficticios</span>}
+              <span style={eyebrow('rgba(26,12,4,0.35)', '#FFFFFF')}>Torre de entregas</span>
+              {k?.as_of && <span style={eyebrow('rgba(255,255,255,0.18)', '#FFFFFF')}>Corte {fecha(k.as_of)}</span>}
+              {tower?.mode === 'demo' && <span style={eyebrow('#1A0C04', C.gold)}>Datos ficticios</span>}
             </div>
             {k ? (
               <>
                 <h2 style={{ ...h1, fontSize: 'clamp(34px, 5vw, 54px)', marginTop: 16 }}>
                   Hoy puedes salvar<br />{k.rescue_count} {k.rescue_count === 1 ? 'pedido' : 'pedidos'}
                 </h2>
-                <p style={{ margin: '12px 0 0', fontSize: 17, fontWeight: 700, color: 'rgba(255,243,228,0.92)' }}>
+                <p style={{ margin: '12px 0 0', fontSize: 17, fontWeight: 700, color: 'rgba(255,255,255,0.92)' }}>
                   {cop(k.rescue_value_cop)} en recaudo que se devuelve si nadie actúa.
                 </p>
               </>
@@ -139,29 +140,30 @@ export default function DeliveryTower({ demo }: { demo: boolean }) {
               <h2 style={{ ...h1, fontSize: 38, marginTop: 16 }}>{loading ? 'Leyendo tus pedidos en Dropi…' : 'Torre de entregas'}</h2>
             )}
             {statusChips.length > 0 && (
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 18 }}>
+              <div data-tour="chips" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 18 }}>
                 {statusChips.map(([st, n]) => (
-                  <span key={st} style={{ background: 'rgba(255,243,228,0.16)', border: '1px solid rgba(255,243,228,0.28)', borderRadius: 999, padding: '6px 12px', fontSize: 13, fontWeight: 800 }}>
+                  <span key={st} style={{ background: 'rgba(26,12,4,0.22)', border: '1px solid rgba(255,255,255,0.25)', borderRadius: 8, padding: '6px 12px', fontSize: 13, fontWeight: 800 }}>
                     {n} {nice(st)}
                   </span>
                 ))}
               </div>
             )}
           </div>
-          <div style={{ display: 'grid', gap: 10, justifyItems: 'end' }}>
-            <button type="button" disabled={!tower?.claude_handoff} onClick={() => tower?.claude_handoff && copy('handoff', tower.claude_handoff)} style={{ ...btn('ghost'), background: C.cream, border: 'none', fontSize: 15, padding: '14px 22px' }}>
-              {copied === 'handoff' ? <Check size={17} /> : <Sparkles size={17} color={C.brand} />} {copied === 'handoff' ? 'Copiado: pégalo en Claude' : 'Llévalo a tu Claude'}
+          <div style={{ display: 'grid', gap: 10, justifyItems: 'end', alignContent: 'start' }}>
+            <div className="dp-bob" style={{ marginBottom: -6 }}><Pili size={92} mood={k && k.rescue_count > 0 ? 'pensando' : 'orgulloso'} /></div>
+            <button data-tour="claude" type="button" disabled={!tower?.claude_handoff} onClick={() => tower?.claude_handoff && copy('handoff', tower.claude_handoff)} style={{ ...btn('ghost'), background: '#1A0C04', color: '#FFFFFF', border: 'none', fontSize: 15, padding: '14px 22px' }}>
+              {copied === 'handoff' ? <Check size={17} /> : <Live kind="twinkle"><Sparkles size={17} color={C.gold} /></Live>} {copied === 'handoff' ? 'Copiado: pégalo en Claude' : 'Llévalo a tu Claude'}
             </button>
-            <button type="button" onClick={() => void load()} disabled={loading} style={{ ...btn('ghost'), background: 'transparent', color: C.cream, border: '1px solid rgba(255,243,228,0.4)', padding: '8px 14px', fontSize: 13 }}>
-              <RefreshCw size={14} /> {loading ? 'Leyendo Dropi…' : 'Actualizar'}
+            <button type="button" onClick={() => void load()} disabled={loading} style={{ ...btn('ghost'), background: 'transparent', color: '#FFFFFF', border: '1px solid rgba(255,255,255,0.45)', padding: '8px 14px', fontSize: 13 }}>
+              <Live kind={loading ? 'spin' : 'none'}><RefreshCw size={14} /></Live> {loading ? 'Leyendo Dropi…' : 'Actualizar'}
             </button>
           </div>
         </div>
-        {error && <p role="alert" style={{ margin: '14px 0 0', fontWeight: 800, background: 'rgba(46,33,23,0.25)', padding: '8px 12px', borderRadius: 12 }}>{error}</p>}
+        {error && <p role="alert" style={{ margin: '14px 0 0', fontWeight: 800, background: 'rgba(26,12,4,0.35)', padding: '8px 12px', borderRadius: 12 }}>{error}</p>}
       </section>
 
       {k && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14 }}>
+        <div data-tour="kpis" className="dp-rise" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14 }}>
           <Kpi label="Efectividad · 90 días" value={pct(k.rate)} sub={`${k.delivered} entregados · ${k.returned} devueltos`} />
           <Kpi label="Últimos 30 días" value={pct(k.last30.rate)} sub={trend === null ? `${k.last30.open} aún abiertos` : `${trend >= 0 ? '▲' : '▼'} ${dec(Math.abs(trend))} pts vs. mes anterior`} accent={trend !== null && trend < 0 ? C.bad : C.good} />
           {p && <Kpi label="Si rescatas la mitad" value={`+${p.extra_delivered_half}`} unit="entregados" sub={`${pct(p.rate_if_none)} → ${pct(p.rate_if_half)} en 30 días`} accent={C.good} />}
@@ -169,7 +171,7 @@ export default function DeliveryTower({ demo }: { demo: boolean }) {
       )}
 
       {tower && tower.rescue.length > 0 && (
-        <section style={card}>
+        <section data-tour="rescue" className="dp-rise" style={card}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
             <h3 style={{ ...h1, fontSize: 24 }}>Pedidos para rescatar</h3>
             <span style={muted}>Por urgencia · copia el mensaje y márcalo al contactar</span>
@@ -178,10 +180,10 @@ export default function DeliveryTower({ demo }: { demo: boolean }) {
             {tower.rescue.map((item, i) => {
               const urgent = item.priority === 1;
               return (
-                <div key={item.order_id} title={item.whatsapp_message} style={{ display: 'grid', gridTemplateColumns: 'minmax(150px, 1fr) minmax(200px, 1.6fr) auto', gap: 14, alignItems: 'center', padding: '14px 4px', borderTop: i === 0 ? 'none' : `1px solid ${C.line}` }}>
+                <div key={item.order_id} className="dp-row" title={item.whatsapp_message} style={{ display: 'grid', gridTemplateColumns: 'minmax(150px, 1fr) minmax(200px, 1.6fr) auto', gap: 14, alignItems: 'center', padding: '14px 4px', borderTop: i === 0 ? 'none' : `1px solid ${C.line}` }}>
                   <div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <span style={{ width: 9, height: 9, borderRadius: 99, background: urgent ? C.brand : C.gold, flex: 'none' }} />
+                      <span className={urgent ? 'dp-live-dot' : undefined} style={{ width: 9, height: 9, borderRadius: 99, background: urgent ? C.brand : C.gold, flex: 'none' }} />
                       <span style={{ fontWeight: 900, fontSize: 16 }}>#{item.order_id}</span>
                     </div>
                     <div style={{ fontSize: 12.5, fontWeight: 800, color: urgent ? C.brandDark : C.muted, marginTop: 3, marginLeft: 17 }}>
@@ -193,8 +195,8 @@ export default function DeliveryTower({ demo }: { demo: boolean }) {
                     <div style={{ ...muted, fontSize: 12.5, marginTop: 2 }}>{nice(item.city)} · {nice(item.carrier)} · {cop(item.total)}</div>
                   </div>
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-                    <button type="button" onClick={() => copy(item.order_id, item.whatsapp_message)} style={{ ...btn(copied === item.order_id ? 'dark' : 'soft'), padding: '9px 14px', fontSize: 13 }}>
-                      {copied === item.order_id ? <Check size={14} /> : <Copy size={14} />} {copied === item.order_id ? 'Copiado' : 'WhatsApp'}
+                    <button data-tour={i === 0 ? 'whatsapp' : undefined} type="button" onClick={() => copy(item.order_id, item.whatsapp_message)} style={{ ...btn(copied === item.order_id ? 'dark' : 'soft'), padding: '9px 14px', fontSize: 13 }}>
+                      {copied === item.order_id ? <Check size={14} /> : <Live kind="none"><Copy size={14} /></Live>} {copied === item.order_id ? 'Copiado' : 'WhatsApp'}
                     </button>
                     {!demo && (
                       <label style={{ ...btn(item.contacted ? 'dark' : 'ghost'), padding: '9px 14px', fontSize: 13 }}>
@@ -213,12 +215,12 @@ export default function DeliveryTower({ demo }: { demo: boolean }) {
       {tower && (tower.recommendations.length > 0 || tower.impact) && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 20 }}>
           {tower.recommendations.length > 0 && (
-            <section style={card}>
-              <span style={eyebrow(C.tint, C.brandDark)}>Transportadora por ciudad</span>
+            <section data-tour="carrier" style={card}>
+              <span style={eyebrow()}>Transportadora por ciudad</span>
               <h3 style={{ ...h1, fontSize: 22, marginTop: 10 }}>Quién entrega más, según tus pedidos</h3>
               <div style={{ display: 'grid', gap: 10, marginTop: 14 }}>
                 {tower.recommendations.slice(0, 3).map((r) => (
-                  <div key={r.city} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: '12px 14px', borderRadius: 18, background: C.creamSoft, border: `1px solid ${C.line}` }}>
+                  <div key={r.city} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: '12px 14px', borderRadius: 12, background: C.creamSoft, border: `1px solid ${C.line}` }}>
                     <div>
                       <div style={{ fontWeight: 900 }}>{nice(r.city)}: usa {nice(r.use)}</div>
                       <div style={{ ...muted, fontSize: 12.5 }}>{pct(r.best_rate)} vs. {pct(r.current_rate)} con {nice(r.instead_of)} · muestra {r.sample}</div>
@@ -230,8 +232,8 @@ export default function DeliveryTower({ demo }: { demo: boolean }) {
             </section>
           )}
           {tower.impact && (
-            <section style={card}>
-              <span style={eyebrow(C.tint, C.brandDark)}>Medición de impacto{tower.mode === 'demo' ? ' · ejemplo' : ''}</span>
+            <section data-tour="impact" style={card}>
+              <span style={eyebrow()}>Medición de impacto{tower.mode === 'demo' ? ' · ejemplo' : ''}</span>
               <h3 style={{ ...h1, fontSize: 22, marginTop: 10 }}>¿Cuántos se salvan si les escribes?</h3>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 14 }}>
                 <Mini label="Contactados" value={pct(tower.impact.contacted.rate)} sub={`${tower.impact.contacted.delivered} entregados`} color={C.good} bg={C.goodBg} />
@@ -246,7 +248,7 @@ export default function DeliveryTower({ demo }: { demo: boolean }) {
       )}
 
       {k && (
-        <section style={{ ...card, background: C.creamSoft }}>
+        <section data-tour="skill" style={{ ...card, background: `linear-gradient(135deg, ${C.creamSoft}, ${C.card})` }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
             <div style={{ flex: '1 1 380px' }}>
               <span style={eyebrow()}>Con tu propio Claude</span>
@@ -254,7 +256,7 @@ export default function DeliveryTower({ demo }: { demo: boolean }) {
               <p style={{ ...muted, margin: '6px 0 0' }}>Instala la Skill con el conector oficial de Dropi, o copia el resumen. Nunca lleva nombres, teléfonos ni direcciones.</p>
             </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <a href="/api/skill/torre-de-entregas.zip" download style={btn('primary')}><Download size={15} /> Skill para Claude</a>
+              <a href="/api/skill/torre-de-entregas.zip" download style={btn('primary')}><Live kind="bob"><Download size={15} /></Live> Skill para Claude</a>
               <a href="/api/skill/prompt-torre-de-entregas.txt" download style={btn('ghost')}><Download size={15} /> Prompt</a>
               <a href="https://claude.ai/new" target="_blank" rel="noopener noreferrer" style={btn('ghost')}><ExternalLink size={15} /> claude.ai</a>
               {tower?.claude_api && (
@@ -264,15 +266,15 @@ export default function DeliveryTower({ demo }: { demo: boolean }) {
               )}
             </div>
           </div>
-          <button type="button" onClick={() => setShowHandoff(!showHandoff)} disabled={!tower?.claude_handoff} style={{ background: 'none', border: 'none', padding: 0, marginTop: 12, color: C.brandDark, fontWeight: 800, fontSize: 13, cursor: 'pointer' }}>
+          <button type="button" onClick={() => setShowHandoff(!showHandoff)} disabled={!tower?.claude_handoff} style={{ background: 'none', border: 'none', padding: 0, marginTop: 12, color: C.brandLight, fontWeight: 800, fontSize: 13, cursor: 'pointer' }}>
             {showHandoff ? 'Ocultar el texto que se copia' : 'Ver el texto que se copia'}
           </button>
           {showHandoff && tower?.claude_handoff && (
-            <pre style={{ marginTop: 10, maxHeight: 260, overflow: 'auto', whiteSpace: 'pre-wrap', fontSize: 11.5, padding: 14, borderRadius: 16, background: C.white, border: `1px solid ${C.line}`, fontFamily: 'ui-monospace, Menlo, monospace' }}>{tower.claude_handoff}</pre>
+            <pre style={{ marginTop: 10, maxHeight: 260, overflow: 'auto', whiteSpace: 'pre-wrap', fontSize: 11.5, padding: 14, borderRadius: 10, background: C.bg, border: `1px solid ${C.line}`, fontFamily: 'ui-monospace, Menlo, monospace' }}>{tower.claude_handoff}</pre>
           )}
           {planError && <p role="alert" style={{ color: C.bad, fontWeight: 800, fontSize: 13 }}>{planError}</p>}
           {plan && (
-            <div style={{ marginTop: 12, padding: 18, borderRadius: 18, background: C.white, border: `1px solid ${C.line}` }}>
+            <div style={{ marginTop: 12, padding: 18, borderRadius: 12, background: C.bg, border: `1px solid ${C.line}` }}>
               <PlanText text={plan.plan} />
               <div style={{ marginTop: 10, fontSize: 11, color: C.muted }}>Generado por {plan.model} · {new Date(plan.generated_at).toLocaleString('es-CO')}</div>
             </div>
@@ -298,7 +300,7 @@ function Kpi({ label, value, unit, sub, accent = C.inkSoft }: { label: string; v
 
 function Mini({ label, value, sub, color, bg }: { label: string; value: string; sub: string; color: string; bg: string }) {
   return (
-    <div style={{ background: bg, borderRadius: 18, padding: '14px 16px' }}>
+    <div style={{ background: bg, borderRadius: 12, padding: '14px 16px' }}>
       <div style={{ fontSize: 11, fontWeight: 900, color, textTransform: 'uppercase', letterSpacing: '0.08em' }}>{label}</div>
       <div style={{ fontSize: 30, fontWeight: 900, color: C.ink }}>{value}</div>
       <div style={{ fontSize: 12.5, fontWeight: 700, color: C.inkSoft }}>{sub}</div>
