@@ -11,7 +11,7 @@ Cifras de nuestra tienda (perfumes contraentrega en Colombia), leídas del MCP d
 | 16–30 nov | 54 | 23 | 27 | 0 | 4 | 46,0 % | 0 % |
 | 1–13 dic | 26 | 9 | 3 | 0 | 14 | sin cifra (14 abiertos) | 0 % |
 
-Pauta en Meta Ads de la tienda (cuenta única, solo lectura; es contexto del pitch, la app no la integra), cruzada con los mismos tramos:
+Inversión en pauta de la tienda (contexto del pitch; la app no la usa como fuente de datos), cruzada con los mismos tramos:
 
 | Tramo | Días con pauta | Gasto (COP) | Pedidos/día | Efectividad | Costo por pedido | Costo por entregado |
 |---|---|---|---|---|---|---|
@@ -50,7 +50,7 @@ No predecimos devoluciones: rescatamos pedidos que ya están en riesgo y medimos
 Usamos solo el MCP oficial de Dropi. La app usa list_orders para la Torre, get_customer_fingerprint_profile antes de despachar, y quote_shipping, search_cities y list_products para fletes y catálogo. Claude trabaja de dos formas, siempre con el Claude del propio usuario: (1) «Llévalo a tu Claude» copia el resumen de la Torre, sin datos de compradores, con un prompt que devuelve el plan por urgencia, el WhatsApp de cada pedido y la transportadora por ciudad; (2) la Skill «Torre de entregas» hace que Claude lea list_orders con el conector de Dropi y arme todo solo. Ambas son de solo lectura y nunca llaman create_order. El código lo hicimos con Claude Code.
 
 **5. Viabilidad, claridad y demostración**
-En producción en dropipilot.cerebria.co con nuestra cuenta real de Dropi; la Skill corre en Claude con el conector de Dropi y hoy dio las mismas cifras que la app. Funciona hoy: Torre, transportadora por ciudad, «Llévalo a tu Claude», Skill, semáforo y mapa de fletes. Simulado: solo el modo demo. Honestidad: una sola tienda y muestras pequeñas; es una correlación, no un experimento. La pauta (Meta Ads, solo como contexto) cambia el volumen; no hay datos del 6 al 14 oct. Costo por entregado = gasto del tramo ÷ entregados de los pedidos creados en él. Las cifras de hoy son de días con pauta pausada; diciembre no se usa como resultado. Las novedades se observaron con el MCP desde el 20 oct. Medición contactados vs. no contactados: desde este fin de semana.
+En producción en dropipilot.cerebria.co con nuestra cuenta real de Dropi; la Skill corre en Claude con el conector de Dropi y hoy dio las mismas cifras que la app. Funciona hoy: Torre, transportadora por ciudad, «Llévalo a tu Claude», Skill, semáforo y mapa de fletes. Simulado: solo el modo demo. Honestidad: una sola tienda y muestras pequeñas; es una correlación, no un experimento. La pauta (pauta, solo como contexto) cambia el volumen; no hay datos del 6 al 14 oct. Costo por entregado = gasto del tramo ÷ entregados de los pedidos creados en él. Las cifras de hoy son de días con pauta pausada; diciembre no se usa como resultado. Las novedades se observaron con el MCP desde el 20 oct. Medición contactados vs. no contactados: desde este fin de semana.
 
 ## Video de 60 segundos (español, sin música con derechos)
 
@@ -77,6 +77,13 @@ Antes de salir: la app abierta en la Cuenta Real (pestaña Torre de entregas) y,
 5. **(20 s) Medición y cierre.** Muestra la tarjeta de contactados vs. no contactados. "No prometemos, medimos. Más entregados, más Leyendas. DropiPilot."
 
 Plan B: si la Skill tarda, vuelve a la app y usa «Llévalo a tu Claude» (pegar el texto da el plan en segundos). Si falla el internet o el MCP, pasa a "Modo Demo", que funciona sin conexión a Dropi.
+
+## Preguntas probables del jurado
+
+- **¿Y diciembre?** Diciembre tuvo pausas en la pauta y 14 de los 26 pedidos siguen abiertos; todavía no está cerrado, por eso no lo usamos como resultado.
+- **¿El costo bajó por el método o por la pauta?** Coincide con la pauta continua; lo presentamos como correlación. Lo que sí medimos de forma controlada desde este fin de semana es contactados vs. no contactados en la Torre.
+- **¿De dónde salen los datos?** Pedidos y estados: solo del MCP oficial de Dropi (la app y la Skill dan las mismas cifras). La inversión en pauta es contexto y no entra en la app.
+- **¿Ven datos de mis compradores?** No: la app los oculta en el servidor y a Claude no le llegan; la cuenta real exige clave.
 
 ## Pendientes antes de subir
 
