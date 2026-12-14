@@ -1,12 +1,14 @@
 import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { BookOpen, Bot, Check, ChevronDown, ClipboardList, Compass, Copy, Lock, Map as MapIcon, Package, ShieldCheck, TrendingUp, Truck, Volume2 } from 'lucide-react';
+import { BookOpen, Bot, Check, ChevronDown, ClipboardList, Compass, Copy, Lock, Map as MapIcon, Package, ShieldCheck, Sparkles, TrendingUp, Truck, Users, Volume2 } from 'lucide-react';
 import Pili, { Live } from './Pili';
 import Tour, { TourStep } from './Tour';
 import { C, card as themeCard, btn as themeBtn, eyebrow, h1, shadow } from './theme';
 const MapExplorer = lazy(() => import('./MapExplorer'));
 const DeliveryTower = lazy(() => import('./DeliveryTower'));
+const Buyers = lazy(() => import('./Buyers'));
+const Opportunities = lazy(() => import('./Opportunities'));
 
-type Tab = 'tower' | 'pilar0' | 'orders' | 'freight-map' | 'pilar1' | 'pilar2' | 'pilar3' | 'pilar4' | 'pilar5';
+type Tab = 'tower' | 'buyers' | 'opps' | 'pilar0' | 'orders' | 'freight-map' | 'pilar1' | 'pilar2' | 'pilar3' | 'pilar4' | 'pilar5';
 
 interface PreDispatchItem {
   order_id: string;
@@ -467,6 +469,8 @@ export default function App() {
     { target: 'impact', title: '¿Sirve escribirles?', mood: 'orgulloso', body: 'Aquí ves cuántos pedidos se entregan cuando les escribes frente a cuando no. Así sabes si el esfuerzo vale la pena.' },
     { target: 'claude', title: 'Tu Claude te ayuda', mood: 'guino', body: <>Toca <strong>Llévalo a tu Claude</strong> y pega el texto en tu Claude. Te devuelve el plan del día y un mensaje distinto para cada pedido. Sin datos de tus clientes.</> },
     { target: 'skill', title: 'O instálalo una vez', body: 'Descarga la Skill, súbela a tu Claude con el conector de Dropi y pídele: “Arma mi torre de entregas de hoy”. Él lee tus pedidos solo.' },
+    { target: 'buyers', title: 'Tus compradores', mood: 'pensando', before: () => setTab('buyers'), body: 'Quién recibe siempre y quién ya devolvió, con nombres y teléfonos ocultos. A los fieles les despachas tranquilo y les ofreces recompra; a los que devolvieron, confírmales antes.' },
+    { target: 'opps', title: 'Qué se vende en Dropi', mood: 'sorprendido', before: () => setTab('opps'), body: 'Cada madrugada DropiPilot toma una foto del catálogo completo con el MCP. Si el stock baja, alguien vendió: así ves qué se mueve, cuántos proveedores lo tienen y el margen.' },
     { target: 'tab-pilar2', title: 'Antes de despachar', mood: 'pensando', before: () => setTab('pilar2'), body: 'Antes de enviar un pedido, revisa si ese comprador suele recibir o devolver. Si suele devolver, confírmale primero por WhatsApp.' },
     { target: 'tab-freight-map', title: 'Mapa de fletes', before: () => setTab('freight-map'), body: 'Cuánto cuesta enviar a cada ciudad y qué transportadoras llegan con pago contraentrega.' },
     { title: '¡Listo, ya sabes usarlo!', mood: 'orgulloso', before: () => setTab('tower'), body: 'Cada mañana: mira cuántos pedidos puedes salvar, escríbeles con el mensaje listo y márcalos. Repite el recorrido cuando quieras desde “Recorrido guiado”.' },
@@ -591,6 +595,8 @@ export default function App() {
         {([
           ['tower', 'Torre de entregas', Truck, true],
           ['pilar2', 'Antes de despachar', ShieldCheck, true],
+          ['buyers', 'Compradores', Users, true],
+          ['opps', 'Oportunidades', Sparkles, true],
           ['freight-map', 'Mapa de fletes', MapIcon, true],
           ['orders', 'Pedidos', ClipboardList, false],
           ['pilar3', 'Rentabilidad', TrendingUp, false],
@@ -616,6 +622,9 @@ export default function App() {
       </nav>
 
       {tab === 'tower' && <Suspense fallback={<div style={{ padding: 24, color: C.muted }}>Cargando Torre de entregas…</div>}><DeliveryTower key={account} demo={demoMode} canMark={authenticated && account === 'store'} /></Suspense>}
+
+      {tab === 'buyers' && <Suspense fallback={<div style={{ padding: 24, color: C.muted }}>Cargando compradores…</div>}><Buyers key={account} demo={demoMode} /></Suspense>}
+      {tab === 'opps' && <Suspense fallback={<div style={{ padding: 24, color: C.muted }}>Cargando oportunidades…</div>}><Opportunities demo={demoMode} /></Suspense>}
 
       {tab === 'freight-map' && <Suspense fallback={<div style={{ padding: 24, color: C.muted }}>Cargando mapa de fletes…</div>}><MapExplorer demo={demoMode} /></Suspense>}
 

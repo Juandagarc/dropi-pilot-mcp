@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import claude_plan, delivery_tower, status_history, token_store
+from app import buyers as buyers_dir, catalog_snapshot, claude_plan, delivery_tower, status_history, token_store
 from app.demo_data import DEMO_PNL, DEMO_PRE_DISPATCH, DEMO_STOCK_COMBOS, DEMO_TOWER_IMPACT, demo_tower_orders
 from app.mcp_client import (
     DROPI_MCP_URL,
@@ -79,7 +79,7 @@ _PUBLIC_API_PREFIXES = ("/api/map/geometry/", "/api/skill/")
 _DEMO_CAPABLE_PREFIXES = (
     "/api/orders", "/api/pilar2/pre-dispatch", "/api/pilar3/pnl", "/api/opportunities",
     "/api/map/catalog", "/api/map/history", "/api/pilar4/stock-combos", "/api/audit/leaks",
-    "/api/delivery-tower",
+    "/api/delivery-tower", "/api/buyers", "/api/catalog/opportunities", "/api/catalog/status",
 )
 
 
@@ -204,6 +204,9 @@ _VISITOR_COOKIE = "dp_visitor"
 _VISITOR_TTL = 12 * 3600
 _VISITORS: dict[str, dict[str, Any]] = {}
 _CURRENT_VISITOR: _contextvars.ContextVar[str | None] = _contextvars.ContextVar("dp_visitor", default=None)
+
+
+_WANT_BUYER_KEY: _contextvars.ContextVar[bool] = _contextvars.ContextVar("dp_buyer_key", default=False)
 
 
 def _visitor() -> dict[str, Any] | None:
@@ -798,6 +801,100 @@ async def disconnect_own_session() -> dict[str, Any]:
     return {"removed": removed, "connected": bool(_STATE["access_token"]), "token_source": _STATE.get("token_source")}
 
 
+def _demo_buyer_orders() -> list[dict[str, Any]]:
+    """Pedidos ficticios agrupados en compradores ficticios para el modo demo."""
+    rows = demo_tower_orders()
+    out = []
+    for i, o in enumerate(rows):
+        b = i if i % 4 else 1000 + (i % 14)  # la mayoría compra una vez; unos pocos repiten
+        out.append({**o, "buyer_key": f"demo{b:04d}xxxxxxxxxxxxxxxx", "customer_name": f"{chr(65 + b % 26)}. {chr(66 + (b * 7) % 24)}.",
+                    "customer_phone": f"•••• ••{b % 100:02d}"})
+    return out
+
+
+@app.get("/api/buyers")
+async def get_buyers(demo: bool = True, days: int = 180) -> dict[str, Any]:
+    """Directorio de compradores: quién recibe siempre y quién ya devolvió (datos de compradores ocultos)."""
+    days = max(30, min(180, days))
+    if demo:
+        return {"mode": "demo", "warning": "Compradores ficticios de demostración.", "days": days, **buyers_dir.build_directory(_demo_buyer_orders())}
+    until_d = delivery_tower.today_co()
+    token = _WANT_BUYER_KEY.set(True)
+    try:
+        listing = await list_all_orders(demo=False, from_date=until_d - timedelta(days=days - 1), until_date=until_d)
+    finally:
+        _WANT_BUYER_KEY.reset(token)
+    if listing.get("mode") in ("disconnected", "error"):
+        return {"mode": listing.get("mode"), "warning": listing.get("warning"), "days": days, "summary": None, "buyers": []}
+    directory = buyers_dir.build_directory(listing.get("items") or [])
+    return {"mode": listing.get("mode"), "warning": listing.get("warning"), "days": days,
+            "account": "visitor" if _visitor() is not None else "store", **directory}
+
+
+_DEMO_OPPORTUNITIES = [
+    {"id": 900001, "name": "LAMPARA LASER PROYECTOR GALAXIA", "categories": "Hogar,Tecnología", "sale_price": 38000, "suggested_price": 79900, "stock": 412, "moved": 188, "price_changes": 0, "suppliers": 2},
+    {"id": 900002, "name": "SERUM FACIAL VITAMINA C 30ML", "categories": "Belleza", "sale_price": 22000, "suggested_price": 59900, "stock": 950, "moved": 143, "price_changes": 1, "suppliers": 3},
+    {"id": 900003, "name": "CEPILLO ALISADOR 3 EN 1", "categories": "Belleza", "sale_price": 41000, "suggested_price": 89900, "stock": 230, "moved": 97, "price_changes": 0, "suppliers": 1},
+    {"id": 900004, "name": "ORGANIZADOR DE ZAPATOS 10 NIVELES", "categories": "Hogar", "sale_price": 29000, "suggested_price": 64900, "stock": 610, "moved": 61, "price_changes": 0, "suppliers": 4},
+    {"id": 900005, "name": "MINI SELLADORA DE BOLSAS", "categories": "Cocina,Hogar", "sale_price": 9500, "suggested_price": 29900, "stock": 1800, "moved": 44, "price_changes": 2, "suppliers": 6},
+]
+
+
+@app.get("/api/catalog/status")
+async def get_catalog_status() -> dict[str, Any]:
+    return await asyncio.to_thread(catalog_snapshot.status)
+
+
+@app.get("/api/catalog/opportunities")
+async def get_catalog_opportunities(demo: bool = True, q: str = "", include: str = "", exclude: str = "",
+                                    max_suppliers: int | None = None, min_stock: int = 0, only_moving: bool = False,
+                                    sort: str = "moved", days: int = 7) -> dict[str, Any]:
+    """Oportunidades del catálogo de Dropi según la foto diaria (unidades movidas, proveedores, margen)."""
+    if demo:
+        items = [{**p, "image_url": "", "supplier_id": None, "points": 8, "margin": p["suggested_price"] - p["sale_price"],
+                  "ads_url": "https://www.facebook.com/ads/library/?active_status=active&ad_type=all&country=CO&q=" + catalog_snapshot.plain(p["name"]).replace(" ", "+")}
+                 for p in _DEMO_OPPORTUNITIES]
+        return {"mode": "demo", "warning": "Productos ficticios de demostración.", "history_days": 8, "since": None,
+                "items": items, "categories": ["Belleza", "Hogar", "Cocina", "Tecnología"], "status": {"running": False}}
+    split = lambda v: [c.strip() for c in v.split(",") if c.strip()]
+    data = await asyncio.to_thread(catalog_snapshot.opportunities, q, split(include), split(exclude), max_suppliers,
+                                   max(0, min_stock), only_moving, sort, max(1, min(30, days)))
+    data["categories"] = await asyncio.to_thread(catalog_snapshot.categories)
+    data["mode"] = "live"
+    return data
+
+
+@app.post("/api/catalog/crawl")
+async def start_catalog_crawl() -> dict[str, Any]:
+    """Toma ya la foto del catálogo (solo el dueño). Corre en segundo plano."""
+    if catalog_snapshot.STATUS["running"]:
+        return {"started": False, "reason": "Ya hay una corrida en curso.", "progress": catalog_snapshot.STATUS}
+    call = _store_call_tool()
+    if not call:
+        raise HTTPException(409, "Dropi no está conectado.")
+    asyncio.create_task(catalog_snapshot.crawl(call))
+    return {"started": True}
+
+
+def _store_call_tool():
+    """Llamadas al MCP con la sesión de la tienda (no la de un visitante)."""
+    client: DropiMcpClient = _STATE["client"]
+    if not client.access_token and not client.token_provider:
+        return None
+
+    async def call(name: str, args: dict[str, Any]) -> dict[str, Any]:
+        c: DropiMcpClient = _STATE["client"]
+        await c.sync_access_token()
+        return await c.call_tool(name, args)
+    return call
+
+
+@app.on_event("startup")
+async def _start_catalog_job() -> None:
+    if os.getenv("CATALOG_JOB", "on").lower() != "off":
+        asyncio.create_task(catalog_snapshot.nightly_loop(_store_call_tool))
+
+
 @app.get("/api/visitor/pkce-url")
 async def visitor_pkce_url(redirect_uri: str) -> dict[str, str]:
     """Inicio del OAuth para que un visitante conecte SU cuenta Dropi (no la de la tienda)."""
@@ -981,7 +1078,8 @@ async def list_all_orders(
         logger.warning("No se pudo guardar el historial de estados: %s", type(exc).__name__)
     return {
         "mode": "live" if complete else ("partial" if all_orders else "error"),
-        "items": [_mask_record(order) for order in all_orders],
+        "items": [_mask_record({**order, "buyer_key": buyers_dir.buyer_key(order.get("customer_phone"))} if _WANT_BUYER_KEY.get() else order)
+                  for order in all_orders],
         "from_date": frm_d.isoformat(),
         "until_date": until_d.isoformat(),
         "count": len(all_orders),
