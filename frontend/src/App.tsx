@@ -582,7 +582,7 @@ export default function App() {
         >
           <Lock size={18} />
           <strong>Cuenta Real</strong>
-          <span style={{ fontSize: 13, color: C.inkSoft }}>Clave del dueño de la tienda: permite marcar pedidos como contactados.</span>
+          <span style={{ fontSize: 13, color: C.inkSoft }}>Clave de acceso del dueño: habilita el catálogo y las cotizaciones reales de Dropi, además de las acciones privadas.</span>
           <input type="password" autoFocus value={accessKey} onChange={(e) => setAccessKey(e.target.value)} placeholder="Clave de acceso" aria-label="Clave de acceso" style={{ padding: '8px 10px', borderRadius: 10, border: `1px solid ${C.line}`, fontWeight: 700 }} />
           <button type="submit" disabled={!accessKey.trim()} style={cartoonBtn(DROPI_ORANGE, '#FFFFFF')}>Entrar</button>
           <button type="button" onClick={() => { setShowAccess(false); setAccessError(''); }} style={cartoonBtn('#FFFFFF', INK)}>Cancelar</button>
@@ -625,7 +625,7 @@ export default function App() {
       {tab === 'buyers' && <Suspense fallback={<div style={{ padding: 24, color: C.muted }}>Cargando compradores…</div>}><Buyers key={account} demo={demoMode} /></Suspense>}
       {tab === 'opps' && <Suspense fallback={<div style={{ padding: 24, color: C.muted }}>Cargando oportunidades…</div>}><Opportunities demo={demoMode} /></Suspense>}
 
-      {tab === 'freight-map' && <Suspense fallback={<div style={{ padding: 24, color: C.muted }}>Cargando mapa de fletes…</div>}><MapExplorer demo={demoMode} /></Suspense>}
+      {tab === 'freight-map' && <Suspense fallback={<div style={{ padding: 24, color: C.muted }}>Cargando mapa de fletes…</div>}><MapExplorer demo={demoMode} authenticated={authenticated || account === 'visitor'} onRequestAccess={() => { if (account === 'store') { setShowLanding(false); setShowAccess(true); } }} /></Suspense>}
 
       {tab === 'pilar0' && (
         <div style={{ display: 'grid', gap: 18 }}>

@@ -118,8 +118,8 @@ def _needs_access(request: Request) -> bool:
     if request.method == "GET" and path.startswith(_DEMO_CAPABLE_PREFIXES):
         # Vista pública de la tienda: solo lectura y con los datos de compradores ocultos en el servidor.
         return False
-    if path == "/api/pilar2/check-phone" and _visitor() is not None:
-        return False  # el visitante consulta su propia cuenta Dropi
+    if path in {"/api/pilar2/check-phone", "/api/products/search", "/api/freight/estimate"} and _visitor() is not None:
+        return False  # el visitante consulta y cotiza únicamente su propia cuenta Dropi
     return True
 
 
