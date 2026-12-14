@@ -33,7 +33,7 @@ Actualiza las cifras de "hoy" el lunes antes de grabar o subir.
 - **Nombre:** DropiPilot · Torre de entregas
 - **Tipo:** Código (aplicación web conectada al MCP oficial de Dropi) + Skill de Claude «Torre de entregas» para usar con el conector oficial de Dropi
 - **Qué entregamos:** el módulo MCP de nuestro software de ventas. En producción, DropiPilot usa la sesión de Dropi de nuestro software; para la hackatón separamos solo la parte del MCP, que se conecta con su propio OAuth a mcp.dropi.co y cualquier usuario de Dropi puede correr con su cuenta. El resto de nuestro software no forma parte de la entrega.
-- **Enlace público:** https://dropipilot.cerebria.co (el modo demo es público y usa datos ficticios; la cuenta real exige clave). Skill: https://dropipilot.cerebria.co/api/skill/torre-de-entregas.zip
+- **Enlace público:** https://dropipilot.cerebria.co (abre en nuestra tienda real en vivo, de solo lectura y con los clientes ocultos; cualquiera puede ver la suya con «Conectar mi Dropi», o usar el modo demo). Skill: https://dropipilot.cerebria.co/api/skill/torre-de-entregas.zip
 - **Descripción (≤ 300 caracteres):** Cada día DropiPilot lee tus pedidos con el MCP de Dropi y encuentra los que se van a devolver: en oficina, con novedad, intento fallido o guía quieta. Tu propio Claude, con el conector de Dropi, arma el plan del día y el WhatsApp de cada pedido. Solo lectura, sin datos de compradores.
 
 ## Cuestionario (una respuesta por criterio, ≤ 800 caracteres)
@@ -69,7 +69,7 @@ Graba la pantalla en 1080p. Revisa que no aparezca ningún nombre, teléfono ni 
 
 ## Guion para la gala (3 minutos en vivo)
 
-Antes de salir: la app abierta en la Cuenta Real (pestaña Torre de entregas) y, en otra pestaña, claude.ai de Juan con el conector de Dropi conectado y la Skill «Torre de entregas» instalada. Prueba ambas una hora antes. No compartas ninguna otra pestaña.
+Antes de salir: la app abierta en la tienda en vivo (pestaña Torre de entregas) y, en otra pestaña, claude.ai de Juan con el conector de Dropi conectado y la Skill «Torre de entregas» instalada. Prueba ambas una hora antes. No compartas ninguna otra pestaña.
 
 1. **(35 s) Mejor momento y evidencia.** "En contraentrega no gana el que más vende, gana el que más entrega. En la primera quincena de noviembre, con pauta continua, más que duplicamos los pedidos diarios con 59 % de efectividad y bajamos 19 % el costo por pedido entregado. Validando con el MCP de Dropi antes del despacho, los cancelados pasaron de 7 de cada 10 a cero. Cuando pausamos la pauta, se nos acumularon pedidos en oficina y novedades y la entrega cayó al 46 %: de 83 pedidos con novedad solo se entregó el 15 %. Ese hueco lo cierra la Torre."
 2. **(50 s) Torre en vivo, cuenta real.** Abre la Torre: efectividad, pedidos en riesgo de hoy y el primer pedido "Reclame en oficina", con su acción y su mensaje. "Esto lo leyó ahora mismo el MCP de Dropi. Los datos de los compradores no salen del servidor."
@@ -84,7 +84,7 @@ Plan B: si la Skill tarda, vuelve a la app y usa «Llévalo a tu Claude» (pegar
 - **¿Y diciembre?** Diciembre tuvo pausas en la pauta y 14 de los 26 pedidos siguen abiertos; todavía no está cerrado, por eso no lo usamos como resultado.
 - **¿El costo bajó por el método o por la pauta?** Coincide con la pauta continua; lo presentamos como correlación. Lo que sí medimos de forma controlada desde este fin de semana es contactados vs. no contactados en la Torre.
 - **¿De dónde salen los datos?** Pedidos y estados: solo del MCP oficial de Dropi (la app y la Skill dan las mismas cifras). La inversión en pauta es contexto y no entra en la app.
-- **¿Ven datos de mis compradores?** No: la app los oculta en el servidor y a Claude no le llegan; la cuenta real exige clave.
+- **¿Ven datos de mis compradores?** No: la app los oculta en el servidor y a Claude no le llegan. La vista es de solo lectura; marcar contactados y las herramientas de desarrollo piden la clave del dueño. Cada visitante puede conectar su propio Dropi, que solo ve él en su navegador.
 
 ## Pendientes antes de subir
 
