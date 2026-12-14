@@ -17,6 +17,7 @@ import unicodedata
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Awaitable, Callable
+from urllib.parse import urlencode
 
 from . import delivery_tower
 
@@ -40,6 +41,20 @@ def plain(text: str) -> str:
     t = unicodedata.normalize("NFD", str(text or "").casefold())
     t = "".join(ch for ch in t if unicodedata.category(ch) != "Mn")
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9ñ ]+", " ", t)).strip()
+
+
+def ads_library_url(product_name: str) -> str:
+    """Construye una búsqueda canónica de palabras clave para Meta Ads Library."""
+    query = " ".join(str(product_name or "").split())[:100]
+    params = urlencode({
+        "active_status": "active",
+        "ad_type": "all",
+        "country": "CO",
+        "media_type": "all",
+        "q": query,
+        "search_type": "keyword_unordered",
+    })
+    return f"https://www.facebook.com/ads/library/?{params}"
 
 
 def connect() -> sqlite3.Connection:
@@ -325,8 +340,7 @@ def opportunities(q: str = "", include: list[str] | None = None, exclude: list[s
                 "suggested_price": r[5], "image_url": r[6], "stock": r[7], "moved": r[8], "price_changes": r[9],
                 "suppliers": r[10], "points": r[11],
                 "margin": max(0.0, (r[5] or 0) - (r[4] or 0)),
-                "ads_url": "https://www.facebook.com/ads/library/?active_status=active&ad_type=all&country=CO&q="
-                           + re.sub(r"\s+", "+", plain(r[1])[:60]),
+                "ads_url": ads_library_url(r[1]),
             })
         return {"history_days": len(all_days), "since": since, "last_day": last_day, "items": items, "status": st}
     finally:

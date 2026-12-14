@@ -1034,7 +1034,7 @@ async def get_catalog_opportunities(demo: bool = True, q: str = "", include: str
     """Oportunidades del catálogo de Dropi según la foto diaria (unidades movidas, proveedores, margen)."""
     if demo:
         items = [{**p, "image_url": "", "supplier_id": None, "points": 8, "margin": p["suggested_price"] - p["sale_price"],
-                  "ads_url": "https://www.facebook.com/ads/library/?active_status=active&ad_type=all&country=CO&q=" + catalog_snapshot.plain(p["name"]).replace(" ", "+")}
+                  "ads_url": catalog_snapshot.ads_library_url(p["name"])}
                  for p in _DEMO_OPPORTUNITIES]
         return {"mode": "demo", "warning": "Productos ficticios de demostración.", "history_days": 8, "since": None,
                 "items": items, "categories": ["Belleza", "Hogar", "Cocina", "Tecnología"], "status": {"running": False}}
