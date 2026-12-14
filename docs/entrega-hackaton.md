@@ -53,23 +53,22 @@ Usamos solo el MCP oficial de Dropi. La app usa list_orders para la Torre, get_c
 **5. Viabilidad, claridad y demostración**
 En producción (dropipilot.cerebria.co) conectado a nuestro software y cuenta real de Dropi; entregamos solo su módulo MCP, con OAuth propio; la Skill corre en Claude con el conector de Dropi y hoy dio las mismas cifras que la app. Funciona hoy: Torre, decisión sale/confirmar/frenar, compradores, tus productos, «Llévalo a tu Claude», Skill y fletes; la foto diaria del catálogo arrancó el 13 dic. Simulado: solo el modo demo. Honestidad: una sola tienda y muestras pequeñas; es una correlación, no un experimento. La pauta cambia el volumen; no hay datos del 6 al 14 oct. Las cifras de hoy son de días con pauta pausada; diciembre no se usa como resultado. Las novedades se observaron con el MCP desde el 20 oct. Medición contactados vs. no contactados: desde este fin de semana.
 
-## Video de 60 segundos (español, sin música con derechos)
+## Video de 60 segundos (para el jurado: criterio por criterio)
 
-**Idea central:** abrir con el resultado real de la tienda y cerrar con «Vender ya lo sabes hacer. DropiPilot te ayuda a entregar.»
-Video armado: entrega/video/out/dropipilot_60s_v2_sin_voz.mp4 (y la versión con voz guía). Solo falta su voz y su cara.
+**Enfoque:** no es un comercial. Cada bloque nombra un criterio de la rúbrica con su peso y muestra la evidencia, con una etiqueta fija «n/5 · criterio · peso» y una barra de progreso de los 5 criterios.
+Video armado: entrega/video/out/dropipilot_60s_jurado_sin_voz.mp4 (y la versión con voz guía). Solo falta su voz y su cara.
 
-| Tiempo | En pantalla | Voz en off |
-|---|---|---|
-| 0–7,5 s | Resultado: cancelados 7/10 → 0; pedidos/día 3,3 → 7,7; costo por entregado −19 % | "Se nos cancelaban siete de cada diez pedidos. Hoy, cero. Y en nuestro mejor mes duplicamos los pedidos diarios." |
-| 7,5–14,5 s | El problema: 2 fletes por devolución; 15 % de los pedidos en novedad se salvan | "Cada devolución te cobra dos fletes, y un pedido en novedad solo se salva el quince por ciento de las veces." |
-| 14,5–25,5 s | Torre en vivo («Hoy puedes salvar N pedidos») y clic en WhatsApp | "DropiPilot lee tus pedidos con el MCP oficial de Dropi y cada mañana te dice cuáles salvar, con el WhatsApp listo para cada cliente." |
-| 25,5–34 s | Antes de despachar: Sale hoy / Confirmar / Frenar con razones | "Antes de despachar te dice qué sale hoy, qué confirmar y qué frenar: según el comprador, la dirección y la transportadora que más entrega." |
-| 34–39 s | Tus productos: se acaba el stock, te subieron el precio, proveedor más barato | "Y te avisa si al proveedor se le acaba el stock o te sube el precio." |
-| 39–47 s | «Llévalo a tu Claude» y claude.ai con la Skill y el conector de Dropi | "Todo con tu propio Claude: un clic, o nuestra Skill con el conector de Dropi." |
-| 47–54 s | Medición contactados vs. sin contactar; solo lectura | "Mide cuántos pedidos se salvan. Solo lee: nunca crea pedidos y oculta a tus clientes." |
-| 54–60 s | Pili y el logo | "Vender ya lo sabes hacer. DropiPilot te ayuda a entregar." |
+| Tiempo | Criterio | En pantalla | Voz en off |
+|---|---|---|---|
+| 0–5 s | Presentación | «Una tienda real. Cada criterio, con evidencia.» y los 5 criterios con su peso | "Somos una tienda real en Dropi. Así cumple DropiPilot cada criterio de la hackatón." |
+| 5–17,5 s | 1/5 · Impacto en pedidos entregados · 35 % | Cancelados 7/10 → 0; pedidos/día 3,3 → 7,7; costo por entregado −19 %; medición contactados vs. sin contactar | "Impacto en entregas: los cancelados pasaron de siete de cada diez a cero, los pedidos diarios se duplicaron y el costo por entregado bajó diecinueve por ciento. Y lo medimos: contactados contra no contactados." |
+| 17,5–26 s | 2/5 · Problema operativo real · 20 % | Pedidos en novedad: 15 % vs. 57 %; la Torre en vivo con los pedidos por salvar | "Problema real: un pedido en novedad solo se entrega el quince por ciento de las veces. Hoy la Torre nos muestra diecinueve pedidos por salvar." |
+| 26–38 s | 3/5 · Innovación · 20 % | Sale hoy / Confirmar / Frenar con razones; Tus productos (stock y precio del proveedor) | "Innovación: no predecimos, decidimos. Cada pedido pendiente sale con sale hoy, confirmar o frenar, y una foto diaria del catálogo avisa si al proveedor se le acaba el stock o sube el precio." |
+| 38–48 s | 4/5 · Uso de la IA y el MCP · 15 % | La Skill en claude.ai con el conector de Dropi; herramientas del MCP usadas y reglas cumplidas | "IA y MCP: solo Claude y solo el MCP oficial de Dropi. La misma Torre corre como Skill en el Claude de cada dropshipper y da las mismas cifras que la app." |
+| 48–55 s | 5/5 · Viabilidad y demostración · 10 % | En producción; cualquier usuario la prueba; sin programar; modo demo para el jurado | "Viabilidad: está en producción, cualquier usuario la prueba con su cuenta y solo lee: nunca crea pedidos." |
+| 55–60 s | Cierre | Los 5 criterios marcados, Pili y el logo | "Vender ya lo sabes hacer. DropiPilot te ayuda a entregar." |
 
-**Antes de grabar (lunes):** actualizar el número de pedidos de la Torre y, si hubo rescates, cambiar la frase de 47–54 s por "Este fin de semana rescatamos [X] pedidos que se iban a devolver" (solo si es verdad). Grabar en 1080p, sin datos completos de clientes en pantalla.
+**Antes de grabar (lunes):** cambiar «diecinueve» por los pedidos que muestre la Torre ese día. Si hubo rescates, en el bloque 1 decir "y este fin de semana rescatamos [X] pedidos que se iban a devolver" (solo si es verdad).
 
 ## Guion para la gala (3 minutos en vivo)
 
