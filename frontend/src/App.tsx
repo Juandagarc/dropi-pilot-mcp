@@ -461,15 +461,23 @@ export default function App() {
             DropiPilot lee tus pedidos con el MCP oficial de Dropi y te dice a quién escribirle hoy. Tu Claude te da el mensaje.
           </p>
           <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 28 }}>
-            <button type="button" onClick={() => { setShowLanding(false); setDemoMode(true); setTab('tower'); setTourOpen(true); }} style={{ ...themeBtn('primary'), fontSize: 16, padding: '15px 26px' }}>
+            <button type="button" onClick={() => { setShowLanding(false); setDemoMode(!authenticated); setTab('tower'); setTourOpen(true); }} style={{ ...themeBtn('primary'), fontSize: 16, padding: '15px 26px' }}>
               <Live kind="twinkle"><Compass size={18} /></Live> Hacer el recorrido guiado
             </button>
-            <button type="button" onClick={() => { setShowLanding(false); setDemoMode(true); }} style={{ ...themeBtn('ghost'), fontSize: 16, padding: '15px 26px' }}>
-              Ver la demo
-            </button>
+            {authenticated ? (
+              <button type="button" onClick={() => { setShowLanding(false); setDemoMode(false); }} style={{ ...themeBtn('ghost'), fontSize: 16, padding: '15px 26px' }}>
+                Ver mis pedidos
+              </button>
+            ) : (
+              <button type="button" onClick={() => { setShowLanding(false); setDemoMode(true); }} style={{ ...themeBtn('ghost'), fontSize: 16, padding: '15px 26px' }}>
+                Ver la demo
+              </button>
+            )}
+{!authenticated && (
             <button type="button" onClick={() => { setShowLanding(false); setShowAccess(true); }} style={{ ...themeBtn('ghost'), fontSize: 16, padding: '15px 26px' }}>
               <Lock size={16} /> Entrar a mi cuenta
             </button>
+            )}
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12, marginTop: 40 }}>
             {[
@@ -519,6 +527,14 @@ export default function App() {
         </div>
       </header>
       <Tour steps={tourSteps} open={tourOpen} onClose={() => setTourOpen(false)} />
+      {demoMode && !showAccess && (
+        <div className="dp-rise" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', background: C.warnBg, border: `1px solid rgba(242,184,75,0.35)`, borderRadius: 12, padding: '10px 14px', marginBottom: 16 }}>
+          <span style={{ fontWeight: 800, color: C.gold, fontSize: 14 }}>Estás viendo datos de ejemplo. Tus pedidos reales están en tu cuenta.</span>
+          <button type="button" onClick={() => { if (authenticated) { setDemoMode(false); } else { setShowAccess(true); } }} style={{ ...themeBtn('primary'), padding: '8px 14px', fontSize: 13 }}>
+            <Lock size={14} /> {authenticated ? 'Ver mis pedidos reales' : 'Entrar a mi cuenta'}
+          </button>
+        </div>
+      )}
 
       {showAccess && (
         <form
