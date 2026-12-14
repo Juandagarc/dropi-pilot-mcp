@@ -55,17 +55,25 @@ En producción (dropipilot.cerebria.co) conectado a nuestro software y cuenta re
 
 ## Video de 60 segundos (español, sin música con derechos)
 
-Graba la pantalla en 1080p. Revisa que no aparezca ningún nombre, teléfono ni dirección (el servidor ya los oculta) y que el navegador no muestre pestañas ni marcadores personales.
+**Idea central que el jurado debe recordar:** "Vender ya lo sabes hacer. DropiPilot te ayuda a entregar."
+Ritmo: unas 140 palabras en 60 s. Voz cercana y segura, como contándole a otro dropshipper. Sin música o con una pista libre de derechos muy baja.
 
-| Tiempo | Toma | Voz en off |
-|---|---|---|
-| 0–8 s | Gráfica por quincena con la primera de noviembre resaltada (pedidos/día 3,3 → 7,7; costo por entregado −19 %) | "En noviembre, con pauta continua, más que duplicamos los pedidos diarios con 59 % de efectividad y bajamos 19 % el costo por pedido entregado." |
-| 8–16 s | La misma gráfica: cancelados 70 % → 0 %; luego la caída a 46 % y la Torre con "20 en riesgo hoy" | "Los cancelados pasaron de 7 de cada 10 a cero. Cuando pausamos la pauta, se acumularon novedades: un pedido en novedad casi nunca se salva." |
-| 16–26 s | Bajar por la lista: Reclame en oficina, Intento de entrega, Novedad. Clic en "Copiar mensaje" | "DropiPilot lee tus pedidos con el MCP oficial de Dropi y te dice cuáles salvar primero, qué hacer y qué escribirle al cliente." |
-| 26–40 s | Clic en "Llévalo a tu Claude"; corte a claude.ai con el conector de Dropi activo, se pega y aparece el plan con los WhatsApp | "Con un clic lo llevas a tu propio Claude, o usas nuestra Skill con el conector de Dropi: plan del día y mensaje para cada cliente, sin datos de tus compradores." |
-| 40–48 s | Tarjeta "Bogotá: usa Veloces 80 % en vez de Envía 43 %" | "Y te dice qué transportadora entrega más en cada ciudad, con tus propios pedidos." |
-| 48–55 s | Marcar "Contactado"; tarjeta de medición | "Cada pedido rescatado se mide. Más entregados, más Leyendas." |
-| 55–60 s | Logo, enlace y "Solo lectura · no crea pedidos" | "DropiPilot. Más pedidos entregados con Dropi y Claude." |
+| Tiempo | En pantalla | Texto en pantalla | Voz en off |
+|---|---|---|---|
+| 0–5 s | Cara a cámara o pantalla negra con el número grande "2 fletes" | **Cada devolución = 2 fletes perdidos** | "En contraentrega, cada pedido devuelto te cobra dos fletes y una venta." |
+| 5–15 s | Gráfica simple por quincena: cancelados 70 % → 0 %; pedidos/día 3,3 → 7,7 | **Cancelados: 7 de 10 → 0** · **Pedidos/día ×2,3** | "En nuestra tienda se nos cancelaban siete de cada diez pedidos. Validando con el MCP de Dropi bajamos a cero, y en nuestro mejor mes más que duplicamos los pedidos diarios." |
+| 15–21 s | La misma gráfica con la barra "novedad: 15 % entregado" en rojo | **Pedido en novedad: solo 15 % se entrega** | "Pero cuando un pedido cae en novedad, casi nunca se salva. El problema no es vender: es entregar." |
+| 21–34 s | Abrir dropipilot en vivo: bloque naranja "Hoy puedes salvar [N] pedidos"; bajar a la lista; clic en **WhatsApp** | **Hoy puedes salvar [N] pedidos · $[valor]** | "DropiPilot lee tus pedidos con el MCP oficial de Dropi y cada mañana te dice cuáles salvar, por qué, y te deja el WhatsApp listo para cada cliente." |
+| 34–39 s | Tarjeta "Bogotá: usa Veloces 80 % vs. Envía 43 %" | **Bogotá: Veloces 80 % vs. Envía 43 %** | "Y qué transportadora entrega más en cada ciudad, según tus propios pedidos." |
+| 39–48 s | Clic en **Llévalo a tu Claude** → claude.ai con el conector de Dropi → aparece el plan con los mensajes | **Tu propio Claude + MCP de Dropi** | "Con un clic lo llevas a tu Claude, o instalas nuestra Skill y Claude lee tu Dropi solo: plan del día y mensaje para cada cliente." |
+| 48–54 s | Marcar **Contactado**; tarjeta "Contactados vs. sin contactar"; candado "Solo lectura" | **Mide cuántos se salvan · Solo lectura · clientes ocultos** | "Mide cuántos pedidos se salvan cuando les escribes. Solo lee: nunca crea pedidos y oculta a tus clientes." |
+| 54–60 s | Pili guiñando + logo + dropipilot.cerebria.co | **DropiPilot · Más pedidos entregados** | "Vender ya lo sabes hacer. DropiPilot te ayuda a entregar." |
+
+**Antes de grabar (lunes):**
+- Cambia [N] y [valor] por lo que diga la Torre ese día.
+- Si ya marcaste contactados y alguno se entregó, cambia la línea de 48–54 s por: "Este fin de semana rescatamos [X] pedidos que se iban a devolver." Es la frase más fuerte del video; úsala solo si es verdad.
+- Graba en 1080p, navegador limpio (sin pestañas ni marcadores personales) y revisa que no aparezca ningún nombre ni teléfono completo.
+- Graba primero la voz y luego las tomas al ritmo de la voz; corta cada toma en el momento del clic.
 
 ## Guion para la gala (3 minutos en vivo)
 
