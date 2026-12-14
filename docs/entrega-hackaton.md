@@ -66,7 +66,7 @@ Ritmo: unas 140 palabras en 60 s. Voz cercana y segura, como contándole a otro 
 | 21–34 s | Abrir dropipilot en vivo: bloque naranja "Hoy puedes salvar [N] pedidos"; bajar a la lista; clic en **WhatsApp** | **Hoy puedes salvar [N] pedidos · $[valor]** | "DropiPilot lee tus pedidos con el MCP oficial de Dropi y cada mañana te dice cuáles salvar, por qué, y te deja el WhatsApp listo para cada cliente." |
 | 34–39 s | Tarjeta "Bogotá: usa Veloces 80 % vs. Envía 43 %" | **Bogotá: Veloces 80 % vs. Envía 43 %** | "Y qué transportadora entrega más en cada ciudad, según tus propios pedidos." |
 | 39–48 s | Clic en **Llévalo a tu Claude** → claude.ai con el conector de Dropi → aparece el plan con los mensajes | **Tu propio Claude + MCP de Dropi** | "Con un clic lo llevas a tu Claude, o instalas nuestra Skill y Claude lee tu Dropi solo: plan del día y mensaje para cada cliente." |
-| 48–54 s | Marcar **Contactado**; tarjeta "Contactados vs. sin contactar"; candado "Solo lectura" | **Mide cuántos se salvan · Solo lectura · clientes ocultos** | "Mide cuántos pedidos se salvan cuando les escribes. Solo lee: nunca crea pedidos y oculta a tus clientes." |
+| 48–54 s | Marcar **Contactado**; tarjeta "Contactados vs. sin contactar"; candado "Solo lectura" | **Mide cuántos se salvan · Solo lectura · clientes ocultos** | "Mide cuántos pedidos se salvan. Solo lee: nunca crea pedidos y oculta a tus clientes." |
 | 54–60 s | Pili guiñando + logo + dropipilot.cerebria.co | **DropiPilot · Más pedidos entregados** | "Vender ya lo sabes hacer. DropiPilot te ayuda a entregar." |
 
 **Antes de grabar (lunes):**
