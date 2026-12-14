@@ -2517,6 +2517,11 @@ async def copilot_ask(body: CopilotIn, request: Request) -> dict[str, Any]:
     until_d = delivery_tower.today_co()
     listing = await list_all_orders(demo=False, from_date=until_d - timedelta(days=89), until_date=until_d)
     orders = listing.get("items") or []
+    if not orders:
+        return {"answer": "⏳ Dropi no respondió en este momento. Intenta de nuevo en unos segundos.",
+                "trace": [{"step": 1, "tool": "list_orders (Dropi MCP)", "ms": int((_time.perf_counter() - s1) * 1000), "status": "SIN RESPUESTA",
+                           "detail": listing.get("warning") or "Dropi no devolvió pedidos"}],
+                "total_ms": int((_time.perf_counter() - t0) * 1000)}
     q_plain = _plain(q)
     by_city: dict[str, list[dict[str, Any]]] = {}
     for o in orders:
