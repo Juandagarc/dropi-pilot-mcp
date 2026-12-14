@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import buyers as buyers_dir, catalog_snapshot, claude_plan, delivery_tower, status_history, token_store
+from app import buyers as buyers_dir, catalog_snapshot, claude_plan, delivery_tower, dispatch, my_products, status_history, token_store
 from app.demo_data import DEMO_PNL, DEMO_PRE_DISPATCH, DEMO_STOCK_COMBOS, DEMO_TOWER_IMPACT, demo_tower_orders
 from app.mcp_client import (
     DROPI_MCP_URL,
@@ -80,6 +80,7 @@ _DEMO_CAPABLE_PREFIXES = (
     "/api/orders", "/api/pilar2/pre-dispatch", "/api/pilar3/pnl", "/api/opportunities",
     "/api/map/catalog", "/api/map/history", "/api/pilar4/stock-combos", "/api/audit/leaks",
     "/api/delivery-tower", "/api/buyers", "/api/catalog/opportunities", "/api/catalog/status",
+    "/api/my-products", "/api/daily-summary",
 )
 
 
@@ -118,8 +119,8 @@ def _needs_access(request: Request) -> bool:
     if request.method == "GET" and path.startswith(_DEMO_CAPABLE_PREFIXES):
         # Vista pública de la tienda: solo lectura y con los datos de compradores ocultos en el servidor.
         return False
-    if path == "/api/pilar2/check-phone" and _visitor() is not None:
-        return False  # el visitante consulta su propia cuenta Dropi
+    if path in {"/api/pilar2/check-phone", "/api/products/search", "/api/freight/estimate"} and _visitor() is not None:
+        return False  # el visitante consulta y cotiza únicamente su propia cuenta Dropi
     return True
 
 
@@ -895,6 +896,75 @@ async def _start_catalog_job() -> None:
         asyncio.create_task(catalog_snapshot.nightly_loop(_store_call_tool))
 
 
+_DEMO_MY_PRODUCTS = [
+    {"product_id": 900101, "name": "PERFUME 1 MILLION ROYAL 100ML", "units_30": 64, "units_7": 21, "orders": 58, "per_day": 3.0, "stock": 9, "days_left": 3.0,
+     "sale_price": 52000, "prev_price": 49000, "suggested_price": 129900, "image_url": "", "in_catalog": True,
+     "alternatives": [{"id": 900201, "name": "PERFUME 1 MILLION ROYAL 100ML", "sale_price": 47500, "stock": 240, "supplier_id": None}], "alerts": ["stock", "subio", "mas_barato"]},
+    {"product_id": 900102, "name": "HER LOSS FEROMONAS 50ML", "units_30": 40, "units_7": 9, "orders": 37, "per_day": 1.33, "stock": 310, "days_left": 233.1,
+     "sale_price": 38000, "prev_price": None, "suggested_price": 99900, "image_url": "", "in_catalog": True, "alternatives": [], "alerts": []},
+    {"product_id": 900103, "name": "ASAD ELIXIR 100ML", "units_30": 22, "units_7": 8, "orders": 20, "per_day": 1.14, "stock": 40, "days_left": 35.1,
+     "sale_price": 61000, "prev_price": None, "suggested_price": 139900, "image_url": "", "in_catalog": True,
+     "alternatives": [{"id": 900203, "name": "ASAD ELIXIR 100ML", "sale_price": 57900, "stock": 85, "supplier_id": None}], "alerts": ["mas_barato"]},
+]
+
+
+@app.get("/api/my-products")
+async def get_my_products(demo: bool = True) -> dict[str, Any]:
+    """Tus productos: unidades por día, días de stock, cambios de precio y proveedor más barato."""
+    if demo:
+        return {"mode": "demo", "warning": "Productos ficticios de demostración.", "history_days": 8, "products": _DEMO_MY_PRODUCTS,
+                "sync": {"running": False, "done": 0, "pending": 0}}
+    if _visitor() is not None:
+        return {"mode": "visitor", "products": [], "history_days": 0, "sync": my_products.SYNC,
+                "warning": "«Tus productos» está disponible para la tienda. Con tu cuenta usa la Skill en tu Claude."}
+    until_d = delivery_tower.today_co()
+    listing = await list_all_orders(demo=False, from_date=until_d - timedelta(days=29), until_date=until_d)
+    orders = listing.get("items") or []
+    cancelled = {str(o.get("order_id")) for o in orders if re.match(r"^(CANCELADO|ANULADO)", delivery_tower.norm_status(o.get("status")))}
+    live_orders = [o for o in orders if str(o.get("order_id")) not in cancelled]
+    pending = await asyncio.to_thread(my_products.missing, live_orders)
+    call = _store_call_tool()
+    if pending and call and not my_products.SYNC["running"]:
+        async def _paced(name: str, args: dict[str, Any], _call=call) -> dict[str, Any]:
+            return await _call(name, args)
+        asyncio.create_task(my_products.sync(_paced, live_orders, rate_per_min=25))
+    data = await asyncio.to_thread(my_products.report, until_d, cancelled)
+    return {"mode": listing.get("mode"), "warning": listing.get("warning"), "sync": {**my_products.SYNC, "pending": len(pending)}, **data}
+
+
+@app.get("/api/daily-summary")
+async def get_daily_summary(demo: bool = True) -> dict[str, Any]:
+    """Resumen del día listo para copiar a WhatsApp o Telegram (la rutina de las 8 a. m.)."""
+    tower = await get_delivery_tower(demo=demo)
+    pre = await get_pre_dispatch(demo=demo)
+    prods = await get_my_products(demo=demo)
+    k = tower.get("kpis") or {}
+    lines = [f"*DropiPilot · resumen del {delivery_tower.today_co().strftime('%d/%m')}*"]
+    if k:
+        rate30 = (k.get("last30") or {}).get("rate")
+        lines.append(f"Efectividad 30 días: {str(rate30).replace('.', ',')} %" if rate30 is not None else "Efectividad 30 días: sin datos")
+        lines.append(f"Pedidos para salvar hoy: {k.get('rescue_count', 0)} (${int(k.get('rescue_value_cop') or 0):,} en recaudo)".replace(",", "."))
+        by = k.get("rescue_by_status") or {}
+        if by:
+            lines.append("  " + " · ".join(f"{n} {st.lower()}" for st, n in sorted(by.items(), key=lambda kv: -kv[1])[:4]))
+    items = pre.get("items") or []
+    if items:
+        c = {d: sum(1 for i in items if i.get("decision") == d) for d in ("sale", "confirmar", "frenar")}
+        lines.append(f"Pendientes: {c['sale']} salen hoy · {c['confirmar']} confirmar · {c['frenar']} frenar")
+    alerts = [p for p in prods.get("products") or [] if p.get("alerts")]
+    for p in alerts[:4]:
+        bits = []
+        if "stock" in p["alerts"]:
+            bits.append(f"stock para {str(p['days_left']).replace('.', ',')} días")
+        if "subio" in p["alerts"]:
+            bits.append(f"el proveedor subió a ${int(p['sale_price']):,}".replace(",", "."))
+        if "mas_barato" in p["alerts"]:
+            bits.append(f"hay otro proveedor a ${int(p['alternatives'][0]['sale_price']):,}".replace(",", "."))
+        lines.append(f"{p['name'].title()}: " + "; ".join(bits))
+    lines.append("Abre la Torre: https://dropipilot.cerebria.co")
+    return {"mode": "demo" if demo else "live", "text": "\n".join(lines)}
+
+
 @app.get("/api/visitor/pkce-url")
 async def visitor_pkce_url(redirect_uri: str) -> dict[str, str]:
     """Inicio del OAuth para que un visitante conecte SU cuenta Dropi (no la de la tienda)."""
@@ -1175,6 +1245,15 @@ async def get_pre_dispatch(demo: bool = True) -> dict[str, Any]:
             {**item, "fingerprint": {**item.get("fingerprint", {}), "has_history": True}}
             for item in DEMO_PRE_DISPATCH if "PENDIENTE" in str(item.get("status") or "").upper()
         ]
+        demo_addr = [{"level": "mala", "flags": ["Sin número de casa o placa", "Sin barrio"]}, {"level": "ok", "flags": []},
+                     {"level": "revisar", "flags": ["Sin barrio"]}]
+        for i, item in enumerate(demo_pending):
+            sem = item.get("semaphore", "UNKNOWN")
+            seg = ["devuelve", "fiel", "nuevo"][i % 3]
+            item["address_check"] = demo_addr[i % 3]
+            item["buyer_segment"] = seg
+            item.update(dispatch.decide(segment=seg, buyer_orders=3 if seg != "nuevo" else 1, fingerprint_sem=sem,
+                                        address=item["address_check"], carrier=item.get("carrier", ""), recommended=None))
         return {"mode": "demo", "items": demo_pending, "pending_count": len(demo_pending), "warning": "Ejemplos de demostración; no son pedidos reales."}
     await client.sync_access_token()
     if not client.access_token:
@@ -1210,9 +1289,20 @@ async def get_pre_dispatch(demo: bool = True) -> dict[str, Any]:
     if not selected:
         return {"mode": "live", "items": [], "warning": None, "pending_count": 0}
 
+    ctx = await _dispatch_context()
     items = []
     for o in selected:
         phone = o.get("customer_phone", "")
+        address = {"level": "revisar", "flags": ["No se pudo leer la dirección"]}
+        try:
+            det = await client.call_tool("get_order", {"id": str(o.get("order_id", ""))})
+            if not det.get("result", {}).get("isError"):
+                parsed_det = _parse_order_detail(det.get("raw", ""), str(o.get("order_id", "")))
+                address = dispatch.check_address((parsed_det.get("customer") or {}).get("address", ""))
+        except Exception:
+            pass
+        bkey = (buyers_dir.buyer_key(phone) or "")[:8]
+        seg_info = ctx["segments"].get(bkey) or {}
         fingerprint: dict[str, Any] = {
             "buyer_type": "Sin registro", "risk_label": "Sin historial",
             "delivery_probability": None, "return_probability": None,
@@ -1255,8 +1345,35 @@ async def get_pre_dispatch(demo: bool = True) -> dict[str, Any]:
             "fingerprint": fingerprint,
             "semaphore": sem,
             "recommendation": rec,
+            "address_check": address,
+            "buyer_segment": seg_info.get("segment"),
+            **dispatch.decide(segment=seg_info.get("segment"), buyer_orders=int(seg_info.get("orders") or 0),
+                              fingerprint_sem=sem, address=address, carrier=o.get("shipping_company", ""),
+                              recommended=ctx["recs"].get(str(o.get("city", "")).upper())),
         })
     return {"mode": "live", "items": items, "warning": None, "pending_count": len(items)}
+
+
+async def _dispatch_context() -> dict[str, Any]:
+    """Historial por comprador y transportadora recomendada por ciudad (caché de 10 minutos por cuenta)."""
+    acct = _acct()
+    cache = acct.get("dispatch_ctx")
+    if cache and cache["expires_at"] > time.monotonic():
+        return cache["data"]
+    until_d = delivery_tower.today_co()
+    token = _WANT_BUYER_KEY.set(True)
+    try:
+        listing = await list_all_orders(demo=False, from_date=until_d - timedelta(days=179), until_date=until_d)
+    finally:
+        _WANT_BUYER_KEY.reset(token)
+    items = listing.get("items") or []
+    directory = buyers_dir.build_directory(items)
+    segments = {b["id"]: {"segment": b["segment"], "orders": b["orders"]} for b in directory["buyers"]}
+    tower = await asyncio.to_thread(delivery_tower.build_tower, items, until_d)
+    recs = {str(r.get("city", "")).upper(): r for r in tower.get("recommendations") or []}
+    data = {"segments": segments, "recs": recs}
+    acct["dispatch_ctx"] = {"expires_at": time.monotonic() + 600, "data": data}
+    return data
 
 
 class ContactedIn(BaseModel):

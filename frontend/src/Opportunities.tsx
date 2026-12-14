@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Copy, ExternalLink, Search, TrendingUp } from 'lucide-react';
+import { Calculator, Copy, ExternalLink, Search, Star, TrendingUp } from 'lucide-react';
 import { C, card, btn, eyebrow, h1, muted } from './theme';
 import { Live } from './Pili';
 
@@ -26,6 +26,13 @@ export default function Opportunities({ demo }: { demo: boolean }) {
   const [onlyMoving, setOnlyMoving] = useState(false);
   const [sort, setSort] = useState('moved');
   const [copied, setCopied] = useState<number | null>(null);
+  const [calcFor, setCalcFor] = useState<number | null>(null);
+  const [saved, setSaved] = useState<Item[]>(() => { try { return JSON.parse(localStorage.getItem('dp_saved_products') || '[]'); } catch { return []; } });
+  const [onlySaved, setOnlySaved] = useState(false);
+  const toggleSave = (p: Item) => {
+    const next = saved.some((x) => x.id === p.id) ? saved.filter((x) => x.id !== p.id) : [...saved, p];
+    setSaved(next); localStorage.setItem('dp_saved_products', JSON.stringify(next));
+  };
 
   const load = async () => {
     setLoading(true);
@@ -90,6 +97,9 @@ export default function Opportunities({ demo }: { demo: boolean }) {
           <label style={{ display: 'inline-flex', gap: 6, alignItems: 'center', fontWeight: 800, fontSize: 13, color: C.inkSoft, cursor: 'pointer' }}>
             <input type="checkbox" checked={onlyMoving} onChange={(e) => setOnlyMoving(e.target.checked)} style={{ accentColor: C.brand }} /> Solo con movimiento
           </label>
+          <button type="button" onClick={() => setOnlySaved(!onlySaved)} style={{ border: `1px solid ${onlySaved ? C.gold : C.line}`, background: onlySaved ? C.warnBg : 'transparent', color: onlySaved ? C.gold : C.inkSoft, borderRadius: 8, padding: '5px 10px', fontWeight: 800, fontSize: 12.5, cursor: 'pointer', display: 'inline-flex', gap: 5, alignItems: 'center' }}>
+            <Star size={13} fill={onlySaved ? C.gold : 'none'} /> Guardados ({saved.length})
+          </button>
           <span style={{ color: C.muted, fontSize: 13, fontWeight: 800, marginLeft: 8 }}>Excluir:</span>
           {['Sexual', 'Bebés', 'Juguetes', 'Mascotas', 'Ropa', 'Zapatos', 'Decoración'].map((c) => {
             const on = exclude.includes(c);
@@ -103,7 +113,7 @@ export default function Opportunities({ demo }: { demo: boolean }) {
       </section>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 14 }}>
-        {(data?.items || []).map((p) => (
+        {(onlySaved ? saved : (data?.items || [])).map((p) => (
           <article key={p.id} className="dp-rise" style={{ ...card, padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
             <div style={{ height: 150, background: C.creamSoft, display: 'grid', placeItems: 'center', overflow: 'hidden' }}>
               {p.image_url ? <img src={p.image_url} alt="" loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <TrendingUp size={34} color={C.muted} />}
@@ -125,15 +135,45 @@ export default function Opportunities({ demo }: { demo: boolean }) {
               </div>
               <div style={{ display: 'flex', gap: 8, marginTop: 'auto', paddingTop: 10 }}>
                 <a href={p.ads_url} target="_blank" rel="noopener noreferrer" style={{ ...btn('ghost'), padding: '8px 12px', fontSize: 12.5 }}><ExternalLink size={13} /> Anuncios en Meta</a>
-                <button type="button" onClick={() => { void navigator.clipboard?.writeText(String(p.id)); setCopied(p.id); window.setTimeout(() => setCopied(null), 1200); }} style={{ ...btn('soft'), padding: '8px 12px', fontSize: 12.5 }}>
+                <button type="button" onClick={() => { void navigator.clipboard?.writeText(String(p.id)); setCopied(p.id); window.setTimeout(() => setCopied(null), 1200); }} style={{ ...btn('soft'), padding: '8px 10px', fontSize: 12.5 }}>
                   <Copy size={13} /> {copied === p.id ? 'Copiado' : 'ID'}
                 </button>
+                <button type="button" title="Calcular precio" onClick={() => setCalcFor(calcFor === p.id ? null : p.id)} style={{ ...btn(calcFor === p.id ? 'gold' : 'soft'), padding: '8px 10px' }}><Calculator size={14} /></button>
+                <button type="button" title="Guardar" onClick={() => toggleSave(p)} style={{ ...btn('soft'), padding: '8px 10px' }}><Star size={14} color={C.gold} fill={saved.some((x) => x.id === p.id) ? C.gold : 'none'} /></button>
               </div>
+              {calcFor === p.id && <PriceCalc cost={p.sale_price} suggested={p.suggested_price} />}
             </div>
           </article>
         ))}
       </div>
       {data && data.items.length === 0 && <div style={{ ...card, color: C.muted }}>{days ? 'No hay productos con esos filtros.' : 'La primera foto del catálogo se está tomando. Vuelve en unos minutos.'}</div>}
+    </div>
+  );
+}
+
+function PriceCalc({ cost, suggested }: { cost: number; suggested: number }) {
+  const [price, setPrice] = useState(String(Math.round(suggested || cost * 2)));
+  const [freight, setFreight] = useState('15000');
+  const [cpa, setCpa] = useState('18000');
+  const [eff, setEff] = useState('58');
+  const n = (v: string) => Number(v.replace(/\D/g, '')) || 0;
+  const e = Math.min(100, Math.max(1, n(eff))) / 100;
+  const perDelivered = n(price) - cost - n(freight);
+  const expected = e * perDelivered - (1 - e) * n(freight) * 1.05 - n(cpa);
+  const breakEven = perDelivered + n(freight) * 1.05 > 0 ? Math.min(100, ((n(cpa) + n(freight) * 1.05) / (perDelivered + n(freight) * 1.05)) * 100) : 100;
+  const field = (label: string, v: string, set: (x: string) => void) => (
+    <label style={{ display: 'grid', gap: 3, fontSize: 10.5, fontWeight: 900, color: C.muted, textTransform: 'uppercase' }}>{label}
+      <input value={v} onChange={(ev) => set(ev.target.value.replace(/\D/g, ''))} style={{ padding: '7px 8px', borderRadius: 8, border: `1px solid ${C.line}`, background: C.bg, color: C.ink, fontWeight: 800, fontSize: 13 }} />
+    </label>
+  );
+  return (
+    <div className="dp-rise" style={{ marginTop: 10, padding: 12, borderRadius: 12, background: C.creamSoft, border: `1px solid ${C.line}`, display: 'grid', gap: 8 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+        {field('Precio de venta', price, setPrice)}{field('Flete', freight, setFreight)}{field('CPA (pauta por pedido)', cpa, setCpa)}{field('Efectividad %', eff, setEff)}
+      </div>
+      <div style={{ fontSize: 13, color: C.inkSoft }}>Si se entrega ganas <strong style={{ color: C.ink }}>${Math.round(perDelivered).toLocaleString('es-CO')}</strong>; si se devuelve pierdes el flete de ida y vuelta.</div>
+      <div style={{ fontSize: 15, fontWeight: 900, color: expected >= 0 ? C.good : C.bad }}>Ganancia esperada por pedido: ${Math.round(expected).toLocaleString('es-CO')}</div>
+      <div style={{ fontSize: 12.5, color: C.muted }}>Necesitas entregar al menos el {Math.ceil(breakEven)} % de los pedidos para no perder.</div>
     </div>
   );
 }

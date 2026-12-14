@@ -133,7 +133,11 @@ const dateTime = (value?: string | null) => {
 };
 const normalize = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim().replace(/\s+/g, ' ');
 
-export default function MapExplorer({ demo }: { demo: boolean }) {
+export default function MapExplorer({ demo, authenticated, onRequestAccess }: {
+  demo: boolean;
+  authenticated: boolean;
+  onRequestAccess: () => void;
+}) {
   const mapNode = useRef<HTMLDivElement | null>(null);
   const productSearchRef = useRef<HTMLInputElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
@@ -561,16 +565,30 @@ export default function MapExplorer({ demo }: { demo: boolean }) {
   };
   const searchProducts = async () => {
     if (demo) { setProductWarning('Activa Cuenta Real para buscar productos y estimar tarifas con Dropi.'); return; }
+    if (!authenticated) {
+      setProducts([]);
+      setProductWarning('La búsqueda de productos reales requiere desbloquear Cuenta Real.');
+      onRequestAccess();
+      return;
+    }
     setProductLoading(true);
     setProductWarning('');
     try {
       const params = new URLSearchParams({ q: productQuery, only_stock: 'true' });
       const response = await fetch(`/api/products/search?${params}`);
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setProducts([]);
+        const detail = data.detail || data.warning || `Dropi respondió con error ${response.status}.`;
+        setProductWarning(detail);
+        if (response.status === 401) onRequestAccess();
+        return;
+      }
       setProducts(data.items || []);
       if (data.mode !== 'live') setProductWarning(data.warning || 'El catálogo de productos no respondió en vivo.');
-    } catch {
-      setProductWarning('No se pudo consultar el catálogo de productos.');
+    } catch (error) {
+      setProducts([]);
+      setProductWarning(error instanceof Error ? `No se pudo consultar el catálogo: ${error.message}` : 'No se pudo consultar el catálogo de productos.');
     } finally { setProductLoading(false); }
   };
   const addProduct = (product: Product) => {
@@ -581,6 +599,11 @@ export default function MapExplorer({ demo }: { demo: boolean }) {
   };
   const estimateFreight = async () => {
     if (demo) { setEstimateError('Activa Cuenta Real para cotizar tarifas de Dropi.'); return; }
+    if (!authenticated) {
+      setEstimateError('La cotización real requiere desbloquear Cuenta Real.');
+      onRequestAccess();
+      return;
+    }
     if (!selectedCity) { setEstimateError('Selecciona un destino disponible en el catálogo de Dropi.'); return; }
     if (!selectedProducts.length) {
       setEstimateError('Para consultar cobertura y flete, busca y agrega al menos un producto Dropi. La tarifa depende del producto, su valor y cantidad.');
@@ -600,7 +623,10 @@ export default function MapExplorer({ demo }: { demo: boolean }) {
         }),
       });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || 'Dropi no pudo cotizar con estos datos.');
+      if (!response.ok) {
+        if (response.status === 401) onRequestAccess();
+        throw new Error(data.detail || `Dropi respondió con error ${response.status}.`);
+      }
       setEstimate(data);
     } catch (error) {
       setEstimateError(error instanceof Error ? error.message : 'No se pudo estimar el flete.');
