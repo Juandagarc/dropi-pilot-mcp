@@ -23,7 +23,7 @@ from . import delivery_tower
 logger = logging.getLogger(__name__)
 
 PAGE_SIZE = 100
-RATE_PER_MIN = int(os.getenv("CATALOG_RATE_PER_MIN", "60"))  # Dropi tolera ~100/min; dejamos margen para otras apps
+RATE_PER_MIN = int(os.getenv("CATALOG_RATE_PER_MIN", "45"))  # Dropi tolera ~100/min; dejamos margen para otras apps
 MAX_PAGES = int(os.getenv("CATALOG_MAX_PAGES", "6000"))
 RUN_HOUR_CO = int(os.getenv("CATALOG_RUN_HOUR_CO", "1"))  # 1:30 a. m. hora Colombia
 RUN_MINUTE_CO = 30
@@ -169,9 +169,10 @@ async def crawl(call_tool: Callable[[str, dict[str, Any]], Awaitable[dict[str, A
                 raise RuntimeError("Dropi rechazó varias veces la misma página del catálogo.")
             products = parse_products(res.get("raw") or "")
             retries = 0
-            while not products and retries < 3:  # Dropi a veces devuelve una página vacía en medio del catálogo
+            while not products and retries < 4:  # si Dropi limita, devuelve páginas vacías un rato: esperar y reintentar
                 retries += 1
-                await asyncio.sleep(15)
+                STATUS["last_error"] = f"Página vacía en {start}; reintento {retries}: {(res.get('raw') or '')[:80]}"
+                await asyncio.sleep(20 * retries)
                 res = await call_tool("list_products", {"page_size": PAGE_SIZE, "start_data": start, "get_stock": True})
                 products = parse_products(res.get("raw") or "")
             if products:
@@ -181,7 +182,7 @@ async def crawl(call_tool: Callable[[str, dict[str, Any]], Awaitable[dict[str, A
             STATUS.update(pages=pages, products=total)
             if not products:  # Dropi devuelve ~87 por página aunque se pidan 100: solo se para con una página vacía
                 empty += 1
-                if empty >= 5:
+                if empty >= 10:  # el catálogo termina entre 300.000 y 400.000; solo se para con muchas vacías seguidas
                     break
             else:
                 empty = 0
