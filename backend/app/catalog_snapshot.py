@@ -45,7 +45,7 @@ def plain(text: str) -> str:
 
 def ads_library_url(product_name: str) -> str:
     """Construye una búsqueda canónica de palabras clave para Meta Ads Library."""
-    query = " ".join(str(product_name or "").split())[:100]
+    query = plain(product_name)[:100]
     params = urlencode({
         "active_status": "active",
         "ad_type": "all",
