@@ -148,6 +148,7 @@ export default function App() {
   const [token, setToken] = useState('');
   const [connected, setConnected] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
+  const [account, setAccount] = useState<'store' | 'visitor'>('store');
   const [showAccess, setShowAccess] = useState(false);
   const [accessKey, setAccessKey] = useState('');
   const [accessError, setAccessError] = useState('');
@@ -305,11 +306,13 @@ export default function App() {
     const verifier = sessionStorage.getItem('dropi_pkce_verifier');
     const cid = sessionStorage.getItem('dropi_client_id');
     if (code && verifier && cid) {
+      const flow = sessionStorage.getItem('dropi_flow');
       sessionStorage.removeItem('dropi_pkce_verifier');
       sessionStorage.removeItem('dropi_client_id');
+      sessionStorage.removeItem('dropi_flow');
       window.history.replaceState({}, '', window.location.pathname);
       setExchanging(true);
-      fetch('/api/auth/exchange', {
+      fetch(flow === 'visitor' ? '/api/visitor/exchange' : '/api/auth/exchange', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ code, code_verifier: verifier, redirect_uri: `${window.location.origin}/`, client_id: cid }),
@@ -317,6 +320,8 @@ export default function App() {
         .then((r) => {
           if (r.ok) {
             setConnected(true);
+            if (flow === 'visitor') setAccount('visitor');
+            setShowLanding(false);
             setDemoMode(false);
           } else {
             setShowLanding(true);
@@ -330,7 +335,8 @@ export default function App() {
         .then((h) => {
           setConnected(Boolean(h.connected));
           setAuthenticated(Boolean(h.authenticated));
-          if (h.connected && h.authenticated) {
+          setAccount(h.account === 'visitor' ? 'visitor' : 'store');
+          if (h.connected || h.account === 'visitor') {
             setDemoMode(false);
           } else {
             setShowLanding(true);
@@ -365,6 +371,25 @@ export default function App() {
       const data = await res?.json().catch(() => ({}));
       setAccessError(data?.detail || 'No se pudo validar la clave.');
     }
+  };
+
+  const connectMyDropi = async () => {
+    const redirectUri = `${window.location.origin}/`;
+    const res = await fetch(`/api/visitor/pkce-url?redirect_uri=${encodeURIComponent(redirectUri)}`).catch(() => null);
+    const data = await res?.json().catch(() => ({}));
+    if (data?.code_verifier && data.authorize_url && data.client_id) {
+      sessionStorage.setItem('dropi_pkce_verifier', data.code_verifier);
+      sessionStorage.setItem('dropi_client_id', data.client_id);
+      sessionStorage.setItem('dropi_flow', 'visitor');
+      window.location.href = data.authorize_url;
+    }
+  };
+
+  const leaveMyDropi = async () => {
+    await fetch('/api/visitor/logout', { method: 'POST' }).catch(() => null);
+    setAccount('store');
+    setDemoMode(false);
+    loadAll(false);
   };
 
   const loginWithDropi = async () => {
@@ -431,7 +456,7 @@ export default function App() {
 
   const tourSteps: TourStep[] = [
     { title: '¡Hola! Soy Pili', mood: 'guino', body: <>Te muestro DropiPilot en un minuto. No necesitas saber de programación: solo dale <strong>Siguiente</strong>. Puedes salir cuando quieras.</> },
-    { target: 'modo', title: 'Demo o tu cuenta', body: <><strong>Demo</strong> muestra pedidos de ejemplo. <strong>Cuenta real</strong> muestra tus pedidos de Dropi y pide una clave, para que nadie más los vea.</> },
+    { target: 'modo', title: 'Tienda en vivo o demo', body: <><strong>En vivo</strong> muestra una tienda real leída con Dropi, con los clientes ocultos. <strong>Demo</strong> muestra pedidos de ejemplo. Con <strong>Conectar mi Dropi</strong> ves tu propia tienda, solo en tu navegador.</> },
     { target: 'lectura', title: 'Solo mira, no toca', mood: 'orgulloso', body: 'DropiPilot solo lee tu cuenta de Dropi. Nunca crea pedidos, no mueve dinero y oculta los nombres y teléfonos de tus clientes.' },
     { target: 'hero', title: 'Lo más importante del día', mood: 'sorprendido', before: () => setTab('tower'), body: 'Cuántos pedidos puedes salvar hoy y cuánta plata se devuelve si nadie hace nada. Es lo primero que debes mirar cada mañana.' },
     { target: 'chips', title: 'Por qué están en riesgo', mood: 'pensando', body: 'Cada etiqueta es un motivo: el pedido espera en la oficina, tiene una novedad, la transportadora no pudo entregar o lleva días quieto.' },
@@ -462,23 +487,15 @@ export default function App() {
             DropiPilot lee tus pedidos con el MCP oficial de Dropi y te dice a quién escribirle hoy. Tu Claude te da el mensaje.
           </p>
           <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 28 }}>
-            <button type="button" onClick={() => { setShowLanding(false); setDemoMode(!authenticated); setTab('tower'); setTourOpen(true); }} style={{ ...themeBtn('primary'), fontSize: 16, padding: '15px 26px' }}>
+            <button type="button" onClick={() => { setShowLanding(false); setDemoMode(!connected); setTab('tower'); setTourOpen(true); }} style={{ ...themeBtn('primary'), fontSize: 16, padding: '15px 26px' }}>
               <Live kind="twinkle"><Compass size={18} /></Live> Hacer el recorrido guiado
             </button>
-            {authenticated ? (
-              <button type="button" onClick={() => { setShowLanding(false); setDemoMode(false); }} style={{ ...themeBtn('ghost'), fontSize: 16, padding: '15px 26px' }}>
-                Ver mis pedidos
-              </button>
-            ) : (
-              <button type="button" onClick={() => { setShowLanding(false); setDemoMode(true); }} style={{ ...themeBtn('ghost'), fontSize: 16, padding: '15px 26px' }}>
-                Ver la demo
-              </button>
-            )}
-{!authenticated && (
-            <button type="button" onClick={() => { setShowLanding(false); setShowAccess(true); }} style={{ ...themeBtn('ghost'), fontSize: 16, padding: '15px 26px' }}>
-              <Lock size={16} /> Entrar a mi cuenta
+            <button type="button" onClick={() => { setShowLanding(false); setDemoMode(!connected); }} style={{ ...themeBtn('ghost'), fontSize: 16, padding: '15px 26px' }}>
+              {connected ? 'Ver la tienda en vivo' : 'Ver la demo'}
             </button>
-            )}
+            <button type="button" onClick={() => void connectMyDropi()} style={{ ...themeBtn('ghost'), fontSize: 16, padding: '15px 26px' }}>
+              <Lock size={16} /> Conectar mi Dropi
+            </button>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12, marginTop: 40 }}>
             {[
@@ -514,11 +531,11 @@ export default function App() {
             <Live kind="twinkle"><Compass size={15} color={C.brandLight} /></Live> Recorrido guiado
           </button>
           <div data-tour="modo" role="group" aria-label="Modo" style={{ display: 'inline-flex', background: C.card, border: `1px solid ${C.line}`, borderRadius: 12, padding: 4 }}>
-            {[['demo', 'Demo'], ['real', 'Cuenta real']].map(([id, label]) => {
+            {[['real', account === 'visitor' ? 'Mi cuenta' : 'En vivo'], ['demo', 'Demo']].map(([id, label]) => {
               const active = (id === 'demo') === demoMode;
               return (
                 <button key={id} type="button" onClick={() => {
-                  if (id === 'real') { if (!authenticated) { setShowAccess(true); return; } setDemoMode(false); } else { setDemoMode(true); }
+                  setDemoMode(id === 'demo');
                 }} style={{ border: 'none', cursor: 'pointer', borderRadius: 9, padding: '7px 14px', fontWeight: 800, fontSize: 13, background: active ? C.brand : 'transparent', color: active ? '#FFFFFF' : C.inkSoft }}>
                   {label}
                 </button>
@@ -528,12 +545,30 @@ export default function App() {
         </div>
       </header>
       <Tour steps={tourSteps} open={tourOpen} onClose={() => setTourOpen(false)} />
-      {demoMode && !showAccess && (
-        <div className="dp-rise" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', background: C.warnBg, border: `1px solid rgba(242,184,75,0.35)`, borderRadius: 12, padding: '10px 14px', marginBottom: 16 }}>
-          <span style={{ fontWeight: 800, color: C.gold, fontSize: 14 }}>Estás viendo datos de ejemplo. Tus pedidos reales están en tu cuenta.</span>
-          <button type="button" onClick={() => { if (authenticated) { setDemoMode(false); } else { setShowAccess(true); } }} style={{ ...themeBtn('primary'), padding: '8px 14px', fontSize: 13 }}>
-            <Lock size={14} /> {authenticated ? 'Ver mis pedidos reales' : 'Entrar a mi cuenta'}
-          </button>
+      {!showAccess && (
+        <div className="dp-rise" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', background: demoMode ? C.warnBg : account === 'visitor' ? C.goodBg : C.tint, border: `1px solid ${demoMode ? 'rgba(242,184,75,0.35)' : account === 'visitor' ? 'rgba(91,208,138,0.35)' : C.line}`, borderRadius: 12, padding: '10px 14px', marginBottom: 16 }}>
+          <span style={{ fontWeight: 800, color: demoMode ? C.gold : account === 'visitor' ? C.good : C.inkSoft, fontSize: 14 }}>
+            {demoMode
+              ? 'Estás viendo datos de ejemplo.'
+              : account === 'visitor'
+                ? 'Estás viendo tu propia cuenta de Dropi. Solo tú la ves, desde este navegador.'
+                : 'Tienda real en vivo, leída con el MCP de Dropi. Los datos de los clientes están ocultos.'}
+          </span>
+          <span style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            {demoMode && connected && (
+              <button type="button" onClick={() => setDemoMode(false)} style={{ ...themeBtn('primary'), padding: '8px 14px', fontSize: 13 }}>Ver la tienda en vivo</button>
+            )}
+            {account === 'visitor' ? (
+              <button type="button" onClick={() => void leaveMyDropi()} style={{ ...themeBtn('ghost'), padding: '8px 14px', fontSize: 13 }}>Salir de mi cuenta</button>
+            ) : (
+              <button type="button" onClick={() => void connectMyDropi()} style={{ ...themeBtn(demoMode ? 'ghost' : 'primary'), padding: '8px 14px', fontSize: 13 }}>
+                <Lock size={14} /> Conectar mi Dropi
+              </button>
+            )}
+            {account === 'store' && !authenticated && !demoMode && (
+              <button type="button" onClick={() => setShowAccess(true)} style={{ background: 'none', border: 'none', color: C.muted, fontWeight: 800, fontSize: 12.5, cursor: 'pointer' }}>¿Eres el dueño?</button>
+            )}
+          </span>
         </div>
       )}
 
@@ -544,7 +579,7 @@ export default function App() {
         >
           <Lock size={18} />
           <strong>Cuenta Real</strong>
-          <span style={{ fontSize: 13, color: C.inkSoft }}>Solo el dueño de la tienda entra con su clave. El modo demo es público y usa datos ficticios.</span>
+          <span style={{ fontSize: 13, color: C.inkSoft }}>Clave del dueño de la tienda: permite marcar pedidos como contactados.</span>
           <input type="password" autoFocus value={accessKey} onChange={(e) => setAccessKey(e.target.value)} placeholder="Clave de acceso" aria-label="Clave de acceso" style={{ padding: '8px 10px', borderRadius: 10, border: `1px solid ${C.line}`, fontWeight: 700 }} />
           <button type="submit" disabled={!accessKey.trim()} style={cartoonBtn(DROPI_ORANGE, '#FFFFFF')}>Entrar</button>
           <button type="button" onClick={() => { setShowAccess(false); setAccessError(''); }} style={cartoonBtn('#FFFFFF', INK)}>Cancelar</button>
@@ -580,7 +615,7 @@ export default function App() {
         </button>
       </nav>
 
-      {tab === 'tower' && <Suspense fallback={<div style={{ padding: 24, color: C.muted }}>Cargando Torre de entregas…</div>}><DeliveryTower demo={demoMode} /></Suspense>}
+      {tab === 'tower' && <Suspense fallback={<div style={{ padding: 24, color: C.muted }}>Cargando Torre de entregas…</div>}><DeliveryTower key={account} demo={demoMode} canMark={authenticated && account === 'store'} /></Suspense>}
 
       {tab === 'freight-map' && <Suspense fallback={<div style={{ padding: 24, color: C.muted }}>Cargando mapa de fletes…</div>}><MapExplorer demo={demoMode} /></Suspense>}
 

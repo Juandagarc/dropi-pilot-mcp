@@ -53,7 +53,7 @@ function PlanText({ text }: { text: string }) {
   );
 }
 
-export default function DeliveryTower({ demo }: { demo: boolean }) {
+export default function DeliveryTower({ demo, canMark = false }: { demo: boolean; canMark?: boolean }) {
   const [tower, setTower] = useState<Tower | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -97,7 +97,7 @@ export default function DeliveryTower({ demo }: { demo: boolean }) {
   };
 
   const toggleContacted = async (orderId: string, contacted: boolean) => {
-    if (demo || !tower) return;
+    if (demo || !canMark || !tower) return;
     const r = await fetch('/api/delivery-tower/contacted', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ order_id: orderId, contacted }),
     }).catch(() => null);
@@ -198,7 +198,7 @@ export default function DeliveryTower({ demo }: { demo: boolean }) {
                     <button data-tour={i === 0 ? 'whatsapp' : undefined} type="button" onClick={() => copy(item.order_id, item.whatsapp_message)} style={{ ...btn(copied === item.order_id ? 'dark' : 'soft'), padding: '9px 14px', fontSize: 13 }}>
                       {copied === item.order_id ? <Check size={14} /> : <Live kind="none"><Copy size={14} /></Live>} {copied === item.order_id ? 'Copiado' : 'WhatsApp'}
                     </button>
-                    {!demo && (
+                    {!demo && canMark && (
                       <label style={{ ...btn(item.contacted ? 'dark' : 'ghost'), padding: '9px 14px', fontSize: 13 }}>
                         <input type="checkbox" checked={Boolean(item.contacted)} onChange={(e) => void toggleContacted(item.order_id, e.target.checked)} style={{ accentColor: C.brand, margin: 0 }} />
                         {item.contacted ? 'Contactado' : 'Contactar'}
@@ -240,7 +240,7 @@ export default function DeliveryTower({ demo }: { demo: boolean }) {
                 <Mini label="Sin contactar" value={pct(tower.impact.not_contacted.rate)} sub={`${tower.impact.not_contacted.delivered} entregados`} color={C.bad} bg={C.badBg} />
               </div>
               <p style={{ ...muted, fontSize: 12.5, margin: '10px 0 0' }}>
-                {tower.mode === 'demo' ? 'Así se ve la medición en la cuenta real.' : `Desde ${tower.impact.since} · ${tower.impact.tracked} pedidos vigilados · ${tower.impact.all.delivered} rescatados.`}
+                {tower.mode === 'demo' ? 'Así se ve la medición en la cuenta real.' : !tower.impact.since ? 'Aún no hay pedidos vigilados.' : `Desde ${tower.impact.since} · ${tower.impact.tracked} pedidos vigilados · ${tower.impact.all.delivered} rescatados.`}
               </p>
             </section>
           )}

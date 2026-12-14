@@ -73,7 +73,8 @@ async def prevent_stale_spa_shell(request: Request, call_next):
 # El modo demo es público. Todo lo que lee la cuenta real de Dropi exige la clave
 # DROPIPILOT_ACCESS_KEY (cookie de sesión, cabecera X-DropiPilot-Key o Bearer).
 _SESSION_COOKIE = "dropipilot_session"
-_PUBLIC_API_PATHS = {"/api/health", "/api/session", "/api/session/logout", "/api/resources"}
+_PUBLIC_API_PATHS = {"/api/health", "/api/session", "/api/session/logout", "/api/resources",
+                     "/api/visitor/pkce-url", "/api/visitor/exchange", "/api/visitor/logout"}
 _PUBLIC_API_PREFIXES = ("/api/map/geometry/", "/api/skill/")
 _DEMO_CAPABLE_PREFIXES = (
     "/api/orders", "/api/pilar2/pre-dispatch", "/api/pilar3/pnl", "/api/opportunities",
@@ -115,12 +116,16 @@ def _needs_access(request: Request) -> bool:
     if path in _PUBLIC_API_PATHS or path.startswith(_PUBLIC_API_PREFIXES):
         return False
     if request.method == "GET" and path.startswith(_DEMO_CAPABLE_PREFIXES):
-        return request.query_params.get("demo", "true").strip().lower() in ("false", "0", "no")
+        # Vista pública de la tienda: solo lectura y con los datos de compradores ocultos en el servidor.
+        return False
+    if path == "/api/pilar2/check-phone" and _visitor() is not None:
+        return False  # el visitante consulta su propia cuenta Dropi
     return True
 
 
 @app.middleware("http")
 async def require_access_for_real_account(request: Request, call_next):
+    _CURRENT_VISITOR.set(request.cookies.get(_VISITOR_COOKIE))
     if _needs_access(request) and not _request_authenticated(request):
         if not _access_key():
             return JSONResponse({"detail": "La Cuenta Real está deshabilitada: falta configurar DROPIPILOT_ACCESS_KEY."}, status_code=503)
@@ -188,6 +193,39 @@ _STATE: dict[str, Any] = {
     "map_history_cache": {},
     "freight_estimate_cache": {},
 }
+
+# --- Cuentas de visitantes ----------------------------------------------------------
+# Cada visitante puede conectar SU cuenta Dropi. La sesión vive solo en memoria, ligada a su navegador,
+# y nunca reemplaza la cuenta de la tienda que ven los demás.
+import contextvars as _contextvars
+import secrets as _secrets
+
+_VISITOR_COOKIE = "dp_visitor"
+_VISITOR_TTL = 12 * 3600
+_VISITORS: dict[str, dict[str, Any]] = {}
+_CURRENT_VISITOR: _contextvars.ContextVar[str | None] = _contextvars.ContextVar("dp_visitor", default=None)
+
+
+def _visitor() -> dict[str, Any] | None:
+    vid = _CURRENT_VISITOR.get()
+    if not vid:
+        return None
+    entry = _VISITORS.get(vid)
+    if not entry or entry["expires_at"] < time.time():
+        _VISITORS.pop(vid, None)
+        return None
+    return entry
+
+
+def _client() -> DropiMcpClient:
+    entry = _visitor()
+    return entry["client"] if entry else _STATE["client"]
+
+
+def _acct() -> dict[str, Any]:
+    """Cachés por cuenta: las del visitante nunca se mezclan con las de la tienda."""
+    entry = _visitor()
+    return entry if entry else _STATE
 
 _DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 _COD_COVERAGE_PATH = Path(os.getenv(
@@ -410,6 +448,8 @@ def _sync_token(force: bool = False) -> None:
 
 
 def _dropi_revocation_warning() -> str | None:
+    if _visitor() is not None:
+        return None
     client: DropiMcpClient = _STATE["client"]
     current_error = str(getattr(client, "last_error", "") or _STATE.get("dropi_catalog_last_error") or "")
     _sync_token(force=_is_revoked_message(current_error))
@@ -654,6 +694,7 @@ async def health(request: Request) -> dict[str, Any]:
         "read_only_lock": True,
         "creates_orders": False,
         "authenticated": _request_authenticated(request),
+        "account": "visitor" if _visitor() is not None else "store",
         "token_source": _STATE.get("token_source"),
         "own_session": {k: v for k, v in token_store.status().items() if k != "expires_at"},
     }
@@ -757,6 +798,57 @@ async def disconnect_own_session() -> dict[str, Any]:
     return {"removed": removed, "connected": bool(_STATE["access_token"]), "token_source": _STATE.get("token_source")}
 
 
+@app.get("/api/visitor/pkce-url")
+async def visitor_pkce_url(redirect_uri: str) -> dict[str, str]:
+    """Inicio del OAuth para que un visitante conecte SU cuenta Dropi (no la de la tienda)."""
+    return await pkce_url(redirect_uri=redirect_uri)
+
+
+@app.post("/api/visitor/exchange")
+async def visitor_exchange(body: OAuthExchangeIn, request: Request) -> Response:
+    async with httpx.AsyncClient(timeout=20.0) as http:
+        resp = await http.post(
+            DROPI_OAUTH_TOKEN,
+            data={
+                "grant_type": "authorization_code",
+                "code": body.code,
+                "redirect_uri": body.redirect_uri,
+                "client_id": body.client_id,
+                "code_verifier": body.code_verifier,
+            },
+        )
+    if resp.status_code >= 400:
+        raise HTTPException(400, "Dropi no aceptó la autorización. Intenta conectar de nuevo.")
+    tok = resp.json().get("access_token")
+    if not tok:
+        raise HTTPException(400, "Dropi no devolvió acceso para esta cuenta.")
+    client = DropiMcpClient(access_token=tok, read_only_lock=True)
+    await client.initialize()
+    now = time.time()
+    for vid in [k for k, v in _VISITORS.items() if v["expires_at"] < now]:
+        _VISITORS.pop(vid, None)
+    if len(_VISITORS) >= 200:
+        oldest = min(_VISITORS, key=lambda k: _VISITORS[k]["expires_at"])
+        _VISITORS.pop(oldest, None)
+    vid = _secrets.token_urlsafe(32)
+    _VISITORS[vid] = {"client": client, "expires_at": now + _VISITOR_TTL}
+    response = JSONResponse({"connected": True, "account": "visitor"})
+    response.set_cookie(_VISITOR_COOKIE, vid, max_age=_VISITOR_TTL, httponly=True,
+                        secure=request.headers.get("x-forwarded-proto", request.url.scheme) == "https",
+                        samesite="lax", path="/")
+    return response
+
+
+@app.post("/api/visitor/logout")
+async def visitor_logout(request: Request) -> Response:
+    vid = request.cookies.get(_VISITOR_COOKIE)
+    if vid:
+        _VISITORS.pop(vid, None)
+    response = JSONResponse({"account": "store"})
+    response.delete_cookie(_VISITOR_COOKIE, path="/")
+    return response
+
+
 @app.post("/api/security/read-only")
 async def toggle_read_only(body: ReadOnlyIn) -> dict[str, bool]:
     # DropiPilot es de solo lectura: el bloqueo no se puede apagar desde la web.
@@ -771,7 +863,7 @@ async def list_all_orders(
     from_date: date | None = None,
     until_date: date | None = None,
 ) -> dict[str, Any]:
-    client: DropiMcpClient = _STATE["client"]
+    client: DropiMcpClient = _client()
     await client.sync_access_token()
     until_d = until_date or delivery_tower.today_co()
     frm_d = from_date or (until_d - timedelta(days=179))
@@ -883,7 +975,8 @@ async def list_all_orders(
 
     all_orders.sort(key=lambda order: str(order.get("created_at") or ""), reverse=True)
     try:
-        await asyncio.to_thread(status_history.record, all_orders)
+        if _visitor() is None:  # el historial guardado es solo de la tienda
+            await asyncio.to_thread(status_history.record, all_orders)
     except OSError as exc:
         logger.warning("No se pudo guardar el historial de estados: %s", type(exc).__name__)
     return {
@@ -936,7 +1029,7 @@ def _parse_order_detail(raw: str, order_id: str) -> dict[str, Any]:
 
 @app.get("/api/orders/{order_id}")
 async def get_order_detail(order_id: str, demo: bool = True) -> dict[str, Any]:
-    client: DropiMcpClient = _STATE["client"]
+    client: DropiMcpClient = _client()
     if demo:
         raw = f'order_id: "{order_id}"\nstatus: PENDIENTE\ncustomer:\n  name: Cliente Demo\n  phone: "3000000001"\n  address: Calle Demo 1\n  city: BOGOTA\nitems[1]{{product_id,product_name,qty,unit_price,subtotal}}:\n  1000001,PRODUCTO DEMO,1,99900,99900\ntotal: 99900\ncurrency: COP\ntracking_code: ""'
         order = _parse_order_detail(raw, order_id)
@@ -963,9 +1056,9 @@ async def get_order_detail(order_id: str, demo: bool = True) -> dict[str, Any]:
     order = _parse_order_detail(raw, order_id)
     order["customer"] = _mask_record(order["customer"])
     raw = _redact_toon(raw)
-    events = await asyncio.to_thread(status_history.events_for, order_id)
+    events = await asyncio.to_thread(status_history.events_for, order_id) if _visitor() is None else []
     order["shipment_history"] = events
-    order["shipment_history_state"] = "available" if events else "empty"
+    order["shipment_history_state"] = ("available" if events else "empty") if _visitor() is None else "visitor"
     return {"mode": "live", "order_id": order_id, "raw": raw, "order": order}
 
 
@@ -978,7 +1071,7 @@ def _fingerprint_has_history(fingerprint: dict[str, Any]) -> bool:
 
 @app.get("/api/pilar2/pre-dispatch")
 async def get_pre_dispatch(demo: bool = True) -> dict[str, Any]:
-    client: DropiMcpClient = _STATE["client"]
+    client: DropiMcpClient = _client()
     if demo:
         demo_pending = [
             {**item, "fingerprint": {**item.get("fingerprint", {}), "has_history": True}}
@@ -1081,7 +1174,8 @@ async def get_delivery_tower(demo: bool = True, days: int = 90) -> dict[str, Any
         tower["impact"] = DEMO_TOWER_IMPACT
         return _with_claude_handoff({"mode": "demo", "warning": "Datos ficticios de demostración.", **tower})
     days = max(30, min(180, days))
-    cache = _STATE.get("tower_cache")
+    acct = _acct()
+    cache = acct.get("tower_cache")
     if cache and cache["days"] == days and cache["expires_at"] > time.monotonic():
         return _with_claude_handoff(cache["data"])
     until_d = delivery_tower.today_co()
@@ -1089,11 +1183,13 @@ async def get_delivery_tower(demo: bool = True, days: int = 90) -> dict[str, Any
     if listing.get("mode") in ("disconnected", "error"):
         return {"mode": listing.get("mode"), "warning": listing.get("warning"), "kpis": None, "rescue": [],
                 "carriers": [], "recommendations": [], "projection": None, "impact": None}
-    tower = await asyncio.to_thread(delivery_tower.build_tower, listing.get("items") or [], until_d, track=True)
+    tower = await asyncio.to_thread(delivery_tower.build_tower, listing.get("items") or [], until_d, track=_visitor() is None)
     data = {"mode": listing.get("mode"), "warning": listing.get("warning"), "days": days,
             "generated_at": datetime.now(timezone.utc).isoformat(), **tower}
-    _STATE["tower_cache"] = {"days": days, "expires_at": time.monotonic() + 180, "data": data}
-    return _with_claude_handoff(data)
+    acct["tower_cache"] = {"days": days, "expires_at": time.monotonic() + 180, "data": data}
+    data_out = dict(data)
+    data_out["account"] = "visitor" if _visitor() is not None else "store"
+    return _with_claude_handoff(data_out)
 
 
 def _with_claude_handoff(tower: dict[str, Any]) -> dict[str, Any]:
@@ -1108,7 +1204,7 @@ def _with_claude_handoff(tower: dict[str, Any]) -> dict[str, Any]:
 async def get_delivery_plan(demo: bool = True) -> dict[str, Any]:
     """Plan del día escrito por Claude a partir de la Torre de entregas (sin datos de compradores)."""
     cache_key = "demo" if demo else "live"
-    cache = _STATE.setdefault("plan_cache", {}).get(cache_key)
+    cache = _acct().setdefault("plan_cache", {}).get(cache_key)
     ttl = 6 * 3600 if demo else 600
     if cache and cache["expires_at"] > time.monotonic():
         return {**cache["data"], "cached": True}
@@ -1125,7 +1221,7 @@ async def get_delivery_plan(demo: bool = True) -> dict[str, Any]:
         logger.warning("Claude no respondió el plan: %s", type(exc).__name__)
         raise HTTPException(502, "Claude no respondió. Intenta de nuevo en un momento.") from None
     data = {"mode": tower.get("mode"), "generated_at": datetime.now(timezone.utc).isoformat(), **result}
-    _STATE["plan_cache"][cache_key] = {"expires_at": time.monotonic() + ttl, "data": data}
+    _acct()["plan_cache"][cache_key] = {"expires_at": time.monotonic() + ttl, "data": data}
     return {**data, "cached": False}
 
 
@@ -1164,6 +1260,8 @@ async def download_skill_prompt() -> Response:
 
 @app.post("/api/delivery-tower/contacted")
 async def mark_tower_contacted(body: ContactedIn) -> dict[str, Any]:
+    if _visitor() is not None:
+        raise HTTPException(403, "El registro de contactados es de la tienda. Con tu propia cuenta usa la Skill en tu Claude.")
     try:
         entry = await asyncio.to_thread(delivery_tower.mark_contacted, body.order_id, body.contacted)
     except KeyError:
@@ -1175,7 +1273,7 @@ async def mark_tower_contacted(body: ContactedIn) -> dict[str, Any]:
 
 @app.post("/api/pilar2/check-phone")
 async def check_phone_live(body: PreDispatchCheckIn) -> dict[str, Any]:
-    client: DropiMcpClient = _STATE["client"]
+    client: DropiMcpClient = _client()
     await client.sync_access_token()
     if not client.access_token:
         raise HTTPException(401, "Dropi no está conectado. Conecta la cuenta para consultar una huella real.")
@@ -1223,7 +1321,7 @@ async def get_pnl(
     delivery_shipping_cop: float = 18000.0,
     return_shipping_cop: float = 19000.0,
 ) -> dict[str, Any]:
-    client: DropiMcpClient = _STATE["client"]
+    client: DropiMcpClient = _client()
     if demo:
         return {"mode": "demo", "pnl": DEMO_PNL}
     await client.sync_access_token()
@@ -1373,7 +1471,7 @@ async def get_pnl(
 
 @app.get("/api/opportunities")
 async def get_opportunities(demo: bool = True) -> dict[str, Any]:
-    client: DropiMcpClient = _STATE["client"]
+    client: DropiMcpClient = _client()
     if demo:
         return {
             "mode": "demo",
@@ -1654,7 +1752,7 @@ async def get_map_catalog(demo: bool = True) -> dict[str, Any]:
 async def get_map_history(demo: bool = True, days: int = 30) -> dict[str, Any]:
     if days not in (7, 30, 90, 180):
         raise HTTPException(422, "Elige 7, 30, 90 o 180 días para el histórico.")
-    client: DropiMcpClient = _STATE["client"]
+    client: DropiMcpClient = _client()
     if demo:
         return {"mode": "snapshot", "days": days, "orders_scanned": 0, "capped": False, "routes": [], "warning": "Activa Cuenta Real para cargar el histórico de pedidos."}
     revoked_warning = _dropi_revocation_warning()
@@ -1664,7 +1762,7 @@ async def get_map_history(demo: bool = True, days: int = 30) -> dict[str, Any]:
         return {"mode": "unavailable", "days": days, "orders_scanned": 0, "capped": False, "routes": [], "warning": "Conecta Dropi para consultar entregas y devoluciones."}
 
     now = time.monotonic()
-    cached = _STATE["map_history_cache"].get(days)
+    cached = _acct().setdefault("map_history_cache", {}).get(days)
     if cached and cached["expires_at"] > now:
         return cached["data"]
     until_d = delivery_tower.today_co()
@@ -1728,13 +1826,13 @@ async def get_map_history(demo: bool = True, days: int = 30) -> dict[str, Any]:
         "routes": _aggregate_map_orders(orders),
         "warning": f"Se alcanzó el límite de seguridad de {max_orders:,} pedidos; el histórico puede estar incompleto." if capped else None,
     }
-    _STATE["map_history_cache"][days] = {"expires_at": now + 15 * 60, "data": data}
+    _acct().setdefault("map_history_cache", {})[days] = {"expires_at": now + 15 * 60, "data": data}
     return data
 
 
 @app.post("/api/freight/estimate")
 async def estimate_map_freight(body: FreightEstimateIn) -> dict[str, Any]:
-    client: DropiMcpClient = _STATE["client"]
+    client: DropiMcpClient = _client()
     revoked_warning = _dropi_revocation_warning()
     if revoked_warning:
         raise HTTPException(401, revoked_warning)
@@ -1831,12 +1929,12 @@ async def search_dropi_products(
     max_price: float | None = None,
     only_stock: bool = False,
 ) -> dict[str, Any]:
-    client: DropiMcpClient = _STATE["client"]
+    client: DropiMcpClient = _client()
     revoked_warning = _dropi_revocation_warning()
     if revoked_warning:
         return {"mode": "disconnected", "items": [], "warning": revoked_warning, "connection_revoked": True}
     if not client.access_token:
-        cached = _dropi_catalog_cache(q, by_id=by_id, category=category, min_price=min_price, max_price=max_price, only_stock=only_stock)
+        cached = _dropi_catalog_cache(q, by_id=by_id, category=category, min_price=min_price, max_price=max_price, only_stock=only_stock) if _visitor() is None else None
         return cached or {"mode": "disconnected", "items": [], "warning": "Conecta Dropi para buscar productos."}
 
     try:
@@ -1855,7 +1953,7 @@ async def search_dropi_products(
             if _is_revoked_message(res.get("raw", "")):
                 warning = _mark_dropi_session_revoked()
                 return {"mode": "disconnected", "items": [], "warning": warning, "connection_revoked": True}
-            cached = _dropi_catalog_cache(q, by_id=by_id, category=category, min_price=min_price, max_price=max_price, only_stock=only_stock)
+            cached = _dropi_catalog_cache(q, by_id=by_id, category=category, min_price=min_price, max_price=max_price, only_stock=only_stock) if _visitor() is None else None
             return cached or {"mode": "unavailable", "items": [], "warning": "Dropi rechazó la búsqueda del catálogo y no hay una copia local disponible."}
         prods = parse_toon_products(res["raw"])
         if by_id:
@@ -1889,7 +1987,7 @@ async def search_dropi_products(
         if _is_revoked_message(str(exc)):
             warning = _mark_dropi_session_revoked()
             return {"mode": "disconnected", "items": [], "warning": warning, "connection_revoked": True}
-        cached = _dropi_catalog_cache(q, by_id=by_id, category=category, min_price=min_price, max_price=max_price, only_stock=only_stock)
+        cached = _dropi_catalog_cache(q, by_id=by_id, category=category, min_price=min_price, max_price=max_price, only_stock=only_stock) if _visitor() is None else None
         if cached:
             return cached
         return {"mode": "error", "error": str(exc), "items": []}
@@ -1897,7 +1995,7 @@ async def search_dropi_products(
 
 @app.get("/api/pilar4/stock-combos")
 async def get_stock_combos(demo: bool = True) -> dict[str, Any]:
-    client: DropiMcpClient = _STATE["client"]
+    client: DropiMcpClient = _client()
     if demo:
         return {"mode": "demo", "items": DEMO_STOCK_COMBOS}
     revoked_warning = _dropi_revocation_warning()
@@ -1936,7 +2034,7 @@ async def get_stock_combos(demo: bool = True) -> dict[str, Any]:
                 warning = _mark_dropi_session_revoked()
                 return {"mode": "disconnected", "items": [], "categories": [], "warning": warning, "connection_revoked": True}
 
-    cached = _dropi_catalog_cache()
+    cached = _dropi_catalog_cache() if _visitor() is None else None
     if cached:
         cached["categories"] = sorted({item["category"] for item in cached["items"] if item.get("category")})
         return cached
