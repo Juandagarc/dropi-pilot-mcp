@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { BookOpen, Bot, Check, ChevronDown, ClipboardList, Compass, Copy, Lock, Map as MapIcon, Package, ShieldCheck, Sparkles, TrendingUp, Truck, Users, Volume2 } from 'lucide-react';
+import { BookOpen, Bot, Boxes, Check, ChevronDown, ClipboardList, Compass, Copy, Lock, Map as MapIcon, Package, ShieldCheck, Sparkles, TrendingUp, Truck, Users, Volume2 } from 'lucide-react';
 import Pili, { Live } from './Pili';
 import Tour, { TourStep } from './Tour';
 import { C, card as themeCard, btn as themeBtn, eyebrow, h1, shadow } from './theme';
@@ -7,8 +7,9 @@ const MapExplorer = lazy(() => import('./MapExplorer'));
 const DeliveryTower = lazy(() => import('./DeliveryTower'));
 const Buyers = lazy(() => import('./Buyers'));
 const Opportunities = lazy(() => import('./Opportunities'));
+const MyProducts = lazy(() => import('./MyProducts'));
 
-type Tab = 'tower' | 'buyers' | 'opps' | 'pilar0' | 'orders' | 'freight-map' | 'pilar1' | 'pilar2' | 'pilar3' | 'pilar4' | 'pilar5';
+type Tab = 'tower' | 'buyers' | 'opps' | 'myproducts' | 'pilar0' | 'orders' | 'freight-map' | 'pilar1' | 'pilar2' | 'pilar3' | 'pilar4' | 'pilar5';
 
 interface PreDispatchItem {
   order_id: string;
@@ -20,6 +21,11 @@ interface PreDispatchItem {
   fingerprint: { buyer_type: string; risk_label: string; delivery_probability: number | null; return_probability: number | null; has_history?: boolean };
   semaphore: 'RED' | 'YELLOW' | 'GREEN' | 'UNKNOWN';
   recommendation: string;
+  decision?: 'sale' | 'confirmar' | 'frenar';
+  action?: string;
+  reasons?: string[];
+  address_check?: { level: string; flags: string[] };
+  buyer_segment?: string | null;
 }
 
 const INK = C.ink;
@@ -469,8 +475,9 @@ export default function App() {
     { target: 'claude', title: 'Tu Claude te ayuda', mood: 'guino', body: <>Toca <strong>Llévalo a tu Claude</strong> y pega el texto en tu Claude. Te devuelve el plan del día y un mensaje distinto para cada pedido. Sin datos de tus clientes.</> },
     { target: 'skill', title: 'O instálalo una vez', body: 'Descarga la Skill, súbela a tu Claude con el conector de Dropi y pídele: “Arma mi torre de entregas de hoy”. Él lee tus pedidos solo.' },
     { target: 'buyers', title: 'Tus compradores', mood: 'pensando', before: () => setTab('buyers'), body: 'Quién recibe siempre y quién ya devolvió, con nombres y teléfonos ocultos. A los fieles les despachas tranquilo y les ofreces recompra; a los que devolvieron, confírmales antes.' },
+    { target: 'myproducts', title: 'Tus productos', mood: 'sorprendido', before: () => setTab('myproducts'), body: 'Lo que vendes cruzado con el catálogo de Dropi: cuántos días de stock le quedan al proveedor, si te subió el precio y si otro proveedor lo tiene más barato.' },
     { target: 'opps', title: 'Qué se vende en Dropi', mood: 'sorprendido', before: () => setTab('opps'), body: 'Cada madrugada DropiPilot toma una foto del catálogo completo con el MCP. Si el stock baja, alguien vendió: así ves qué se mueve, cuántos proveedores lo tienen y el margen.' },
-    { target: 'tab-pilar2', title: 'Antes de despachar', mood: 'pensando', before: () => setTab('pilar2'), body: 'Antes de enviar un pedido, revisa si ese comprador suele recibir o devolver. Si suele devolver, confírmale primero por WhatsApp.' },
+    { target: 'dispatch', title: '¿Sale hoy, confirmar o frenar?', mood: 'pensando', before: () => setTab('pilar2'), body: 'Cada pedido pendiente trae una decisión: sale hoy, confirmar por WhatsApp o frenar. Mira si el comprador ya devolvió, si la dirección está incompleta y qué transportadora entrega más en esa ciudad.' },
     { target: 'tab-freight-map', title: 'Mapa de fletes', before: () => setTab('freight-map'), body: 'Cuánto cuesta enviar a cada ciudad y qué transportadoras llegan con pago contraentrega.' },
     { title: '¡Listo, ya sabes usarlo!', mood: 'orgulloso', before: () => setTab('tower'), body: 'Cada mañana: mira cuántos pedidos puedes salvar, escríbeles con el mensaje listo y márcalos. Repite el recorrido cuando quieras desde “Recorrido guiado”.' },
   ];
@@ -595,6 +602,7 @@ export default function App() {
           ['tower', 'Torre de entregas', Truck, true],
           ['pilar2', 'Antes de despachar', ShieldCheck, true],
           ['buyers', 'Compradores', Users, true],
+          ['myproducts', 'Tus productos', Boxes, true],
           ['opps', 'Oportunidades', Sparkles, true],
           ['freight-map', 'Mapa de fletes', MapIcon, true],
           ['orders', 'Pedidos', ClipboardList, false],
@@ -623,6 +631,7 @@ export default function App() {
       {tab === 'tower' && <Suspense fallback={<div style={{ padding: 24, color: C.muted }}>Cargando Torre de entregas…</div>}><DeliveryTower key={account} demo={demoMode} canMark={authenticated && account === 'store'} /></Suspense>}
 
       {tab === 'buyers' && <Suspense fallback={<div style={{ padding: 24, color: C.muted }}>Cargando compradores…</div>}><Buyers key={account} demo={demoMode} /></Suspense>}
+      {tab === 'myproducts' && <Suspense fallback={<div style={{ padding: 24, color: C.muted }}>Cargando tus productos…</div>}><MyProducts demo={demoMode} /></Suspense>}
       {tab === 'opps' && <Suspense fallback={<div style={{ padding: 24, color: C.muted }}>Cargando oportunidades…</div>}><Opportunities demo={demoMode} /></Suspense>}
 
       {tab === 'freight-map' && <Suspense fallback={<div style={{ padding: 24, color: C.muted }}>Cargando mapa de fletes…</div>}><MapExplorer demo={demoMode} authenticated={authenticated || account === 'visitor'} onRequestAccess={() => { if (account === 'store') { setShowLanding(false); setShowAccess(true); } }} /></Suspense>}
@@ -1164,33 +1173,39 @@ export default function App() {
           </div>
 
           <div style={cartoonCard}>
-            <h3 style={{ marginTop: 0, fontWeight: 900 }}>Pedidos que todavía puedes revisar</h3>
+            <h3 style={{ marginTop: 0, fontWeight: 900 }}>Pedidos pendientes: ¿sale hoy, confirmar o frenar?</h3>
+            <p style={{ color: C.inkSoft, fontSize: 13, margin: '-6px 0 12px' }}>Junta cómo terminaron los pedidos anteriores del comprador, la huella de Dropi, la dirección (se revisa sin mostrarla) y la transportadora que más entrega en esa ciudad.</p>
+            {preDispatch.length > 0 && (
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+                {([['sale', 'Sale hoy', C.good, C.goodBg], ['confirmar', 'Confirmar', C.gold, C.warnBg], ['frenar', 'Frenar', C.bad, C.badBg]] as const).map(([k, label, color, bg]) => (
+                  <span key={k} style={{ background: bg, color, borderRadius: 10, padding: '8px 14px', fontWeight: 900, fontSize: 14 }}>{preDispatch.filter((i) => i.decision === k).length} {label}</span>
+                ))}
+              </div>
+            )}
             {preDispatchLoading ? <p>Consultando los pedidos de Dropi…</p> : preDispatch.length === 0 ? (
               <p style={{ color: C.inkSoft }}>{preDispatchMode === 'demo' ? 'La demostración no tiene pedidos pendientes para mostrar.' : preDispatchMode === 'live' ? 'No hay pedidos en estado Pendiente en la consulta reciente de Dropi.' : preDispatchWarning || 'Conecta Dropi para consultar pedidos pendientes.'}</p>
             ) : (
-              <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-                  <thead>
-                    <tr style={{ borderBottom: `1px solid ${C.line}`, textAlign: 'left' }}>
-                      <th style={{ padding: 10 }}>Pedido</th>
-                      <th style={{ padding: 10 }}>Destino · transportadora</th>
-                      <th style={{ padding: 10 }}>Historial del comprador</th>
-                      <th style={{ padding: 10 }}>Lectura</th>
-                      <th style={{ padding: 10 }}>Qué hacer</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {preDispatch.map((it) => (
-                      <tr key={it.order_id} style={{ borderBottom: `1px solid ${C.line}` }}>
-                        <td style={{ padding: 10, fontWeight: 800 }}>#{it.order_id}<div style={{ fontWeight: 500, color: C.muted }}>{it.status}</div></td>
-                        <td style={{ padding: 10 }}>{it.city} · {it.carrier}</td>
-                        <td style={{ padding: 10 }}>{it.fingerprint.has_history ? `${pctEs(it.fingerprint.delivery_probability)}% entregas · ${pctEs(it.fingerprint.return_probability)}% devoluciones` : 'Sin historial registrado'}</td>
-                        <td style={{ padding: 10 }}><span style={pill(it.semaphore)}>{semaphoreLabel(it.semaphore)}</span></td>
-                        <td style={{ padding: 10 }}>{it.recommendation}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+              <div data-tour="dispatch" style={{ display: 'grid' }}>
+                {[...preDispatch].sort((a, b) => ({ frenar: 0, confirmar: 1, sale: 2 } as any)[a.decision || 'confirmar'] - ({ frenar: 0, confirmar: 1, sale: 2 } as any)[b.decision || 'confirmar']).map((it, i) => {
+                  const d = it.decision || 'confirmar';
+                  const meta = d === 'frenar' ? { label: 'Frenar', color: C.bad, bg: C.badBg } : d === 'sale' ? { label: 'Sale hoy', color: C.good, bg: C.goodBg } : { label: 'Confirmar', color: C.gold, bg: C.warnBg };
+                  return (
+                    <div key={it.order_id} className="dp-row" style={{ display: 'grid', gridTemplateColumns: '130px minmax(160px,1fr) minmax(260px,2fr)', gap: 14, alignItems: 'start', padding: '14px 6px', borderTop: i === 0 ? 'none' : `1px solid ${C.line}` }}>
+                      <span style={{ background: meta.bg, color: meta.color, borderRadius: 10, padding: '8px 10px', fontWeight: 900, textAlign: 'center' }}>{meta.label}</span>
+                      <div>
+                        <div style={{ fontWeight: 900 }}>#{it.order_id}</div>
+                        <div style={{ fontSize: 12.5, color: C.inkSoft }}>{it.city} · {it.carrier} · {cop(it.total)}</div>
+                        <div style={{ fontSize: 12, color: C.muted, marginTop: 2 }}>{it.fingerprint.has_history ? `Huella Dropi: ${pctEs(it.fingerprint.return_probability)}% devoluciones` : 'Huella Dropi: sin historial'}</div>
+                      </div>
+                      <div>
+                        <div style={{ fontWeight: 800 }}>{it.action || it.recommendation}</div>
+                        <ul style={{ margin: '4px 0 0', paddingLeft: 18, color: C.inkSoft, fontSize: 13, lineHeight: 1.5 }}>
+                          {(it.reasons || [it.recommendation]).map((r) => <li key={r}>{r}</li>)}
+                        </ul>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>

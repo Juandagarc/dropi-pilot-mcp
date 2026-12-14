@@ -247,6 +247,8 @@ export default function DeliveryTower({ demo, canMark = false }: { demo: boolean
         </div>
       )}
 
+      {k && <DailySummary demo={demo} />}
+
       {k && (
         <section data-tour="skill" style={{ ...card, background: `linear-gradient(135deg, ${C.creamSoft}, ${C.card})` }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -305,5 +307,36 @@ function Mini({ label, value, sub, color, bg }: { label: string; value: string; 
       <div style={{ fontSize: 30, fontWeight: 900, color: C.ink }}>{value}</div>
       <div style={{ fontSize: 12.5, fontWeight: 700, color: C.inkSoft }}>{sub}</div>
     </div>
+  );
+}
+
+function DailySummary({ demo }: { demo: boolean }) {
+  const [text, setText] = useState('');
+  const [copied, setCopied] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const load = async () => {
+    setLoading(true);
+    try { const d = await (await fetch(`/api/daily-summary?demo=${demo}`)).json(); setText(d.text || ''); } finally { setLoading(false); }
+  };
+  return (
+    <section data-tour="summary" style={card}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 14, flexWrap: 'wrap', alignItems: 'center' }}>
+        <div style={{ flex: '1 1 380px' }}>
+          <span style={eyebrow()}>Rutina de cada mañana</span>
+          <h3 style={{ ...h1, fontSize: 22, marginTop: 10 }}>El resumen del día, listo para tu WhatsApp</h3>
+          <p style={{ ...muted, margin: '6px 0 0' }}>Pedidos para salvar, qué sale hoy y qué se frena, y alertas de stock y precio en un solo mensaje.</p>
+        </div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button type="button" onClick={() => void load()} disabled={loading} style={btn('ghost')}>{loading ? 'Armando…' : text ? 'Actualizar' : 'Ver el resumen de hoy'}</button>
+          <button type="button" disabled={!text} onClick={() => { void navigator.clipboard?.writeText(text); setCopied(true); window.setTimeout(() => setCopied(false), 1500); }} style={btn('primary')}>
+            {copied ? <Check size={15} /> : <Copy size={15} />} {copied ? 'Copiado' : 'Copiar'}
+          </button>
+        </div>
+      </div>
+      {text && <pre style={{ marginTop: 12, whiteSpace: 'pre-wrap', fontSize: 13.5, padding: 14, borderRadius: 12, background: C.bg, border: `1px solid ${C.line}`, fontFamily: 'inherit', lineHeight: 1.5 }}>{text}</pre>}
+      <p style={{ ...muted, fontSize: 12.5, margin: '10px 0 0' }}>
+        Para que llegue solo cada mañana: en claude.ai entra a <strong>Programadas</strong>, crea una tarea diaria a las 8:00 a. m. y escribe «/torre-de-entregas Arma mi torre de entregas de hoy». Tu Claude lo arma con el conector de Dropi.
+      </p>
+    </section>
   );
 }
