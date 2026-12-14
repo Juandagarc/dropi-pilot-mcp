@@ -623,7 +623,7 @@ export default function App() {
         <div style={{ display: 'grid', gap: 18 }}>
           <div style={cartoonCard}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-              <h2 style={{ margin: 0, fontSize: 20, fontWeight: 900 }}>Copiloto IA en Vivo · MCP Firewall &amp; Super-Tools</h2>
+              <h2 style={{ margin: 0, fontSize: 20, fontWeight: 900 }}>Copiloto · preguntas rápidas sobre tus pedidos</h2>
               <button
                 type="button"
                 onClick={() => {
@@ -639,14 +639,14 @@ export default function App() {
               </button>
             </div>
             <p style={{ color: C.inkSoft, fontSize: 13, marginTop: 8 }}>
-              Observa al agente ejecutar nuestras Super-Tools sobre Dropi MCP en tiempo real y frenar envíos riesgosos antes de perder el flete.
+              Pregunta por una ciudad, la rentabilidad o los pedidos pendientes. Responde con datos leídos del MCP de Dropi y muestra cada consulta que hizo.
             </p>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
               {[
                 'Audita mis pedidos pendientes hoy',
                 '¿Qué ciudad me está haciendo perder plata?',
                 'Estima la rentabilidad de mis pedidos este año',
-                'Revisa el historial del comprador 3000000000',
+                '¿Cómo van mis pedidos en Bogotá?',
               ].map((preset) => (
                 <button
                   key={preset}
@@ -660,7 +660,10 @@ export default function App() {
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ prompt: preset }),
                       });
-                      setCopilotRes(await r.json());
+                      const d = await r.json().catch(() => ({}));
+                      setCopilotRes(r.ok ? d : { answer: `⚠️ ${d.detail || 'El Copiloto no pudo responder. Intenta de nuevo.'}`, trace: [], total_ms: 0 });
+                    } catch {
+                      setCopilotRes({ answer: '⚠️ No se pudo contactar al Copiloto. Revisa tu conexión.', trace: [], total_ms: 0 });
                     } finally {
                       setCopilotLoading(false);
                     }
@@ -675,7 +678,7 @@ export default function App() {
               <input
                 value={copilotPrompt}
                 onChange={(e) => setCopilotPrompt(e.target.value)}
-                placeholder="Pregúntale algo al Copiloto (ej. Revisa el comprador 3000000000)..."
+                placeholder="Pregúntale algo (ej. ¿Cómo van mis pedidos en Florencia?)"
                 style={{ flex: 1, minWidth: 240, padding: '10px 14px', borderRadius: 12, border: `1px solid ${C.line}`, background: C.creamSoft, fontWeight: 600 }}
               />
               <button
@@ -689,7 +692,10 @@ export default function App() {
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify({ prompt: copilotPrompt }),
                     });
-                    setCopilotRes(await r.json());
+                    const d = await r.json().catch(() => ({}));
+                    setCopilotRes(r.ok ? d : { answer: `⚠️ ${d.detail || 'El Copiloto no pudo responder. Intenta de nuevo.'}`, trace: [], total_ms: 0 });
+                  } catch {
+                    setCopilotRes({ answer: '⚠️ No se pudo contactar al Copiloto. Revisa tu conexión.', trace: [], total_ms: 0 });
                   } finally {
                     setCopilotLoading(false);
                   }
