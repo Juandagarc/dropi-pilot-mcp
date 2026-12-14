@@ -53,7 +53,7 @@ function PlanText({ text }: { text: string }) {
   );
 }
 
-export default function DeliveryTower({ demo, canMark = false }: { demo: boolean; canMark?: boolean }) {
+export default function DeliveryTower({ demo }: { demo: boolean; canMark?: boolean }) {
   const [tower, setTower] = useState<Tower | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -94,14 +94,6 @@ export default function DeliveryTower({ demo, canMark = false }: { demo: boolean
     } finally {
       setPlanLoading(false);
     }
-  };
-
-  const toggleContacted = async (orderId: string, contacted: boolean) => {
-    if (demo || !canMark || !tower) return;
-    const r = await fetch('/api/delivery-tower/contacted', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ order_id: orderId, contacted }),
-    }).catch(() => null);
-    if (r?.ok) setTower({ ...tower, rescue: tower.rescue.map((i) => (i.order_id === orderId ? { ...i, contacted } : i)) });
   };
 
   const copy = (id: string, text: string) => {
@@ -174,7 +166,7 @@ export default function DeliveryTower({ demo, canMark = false }: { demo: boolean
         <section data-tour="rescue" className="dp-rise" style={card}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
             <h3 style={{ ...h1, fontSize: 24 }}>Pedidos para rescatar</h3>
-            <span style={muted}>Por urgencia · copia el mensaje y márcalo al contactar</span>
+            <span style={muted}>Por urgencia · copia el mensaje listo para WhatsApp</span>
           </div>
           <div style={{ display: 'grid', marginTop: 14 }}>
             {tower.rescue.map((item, i) => {
@@ -198,12 +190,6 @@ export default function DeliveryTower({ demo, canMark = false }: { demo: boolean
                     <button data-tour={i === 0 ? 'whatsapp' : undefined} type="button" onClick={() => copy(item.order_id, item.whatsapp_message)} style={{ ...btn(copied === item.order_id ? 'dark' : 'soft'), padding: '9px 14px', fontSize: 13 }}>
                       {copied === item.order_id ? <Check size={14} /> : <Live kind="none"><Copy size={14} /></Live>} {copied === item.order_id ? 'Copiado' : 'WhatsApp'}
                     </button>
-                    {!demo && canMark && (
-                      <label style={{ ...btn(item.contacted ? 'dark' : 'ghost'), padding: '9px 14px', fontSize: 13 }}>
-                        <input type="checkbox" checked={Boolean(item.contacted)} onChange={(e) => void toggleContacted(item.order_id, e.target.checked)} style={{ accentColor: C.brand, margin: 0 }} />
-                        {item.contacted ? 'Contactado' : 'Contactar'}
-                      </label>
-                    )}
                   </div>
                 </div>
               );
@@ -212,39 +198,22 @@ export default function DeliveryTower({ demo, canMark = false }: { demo: boolean
         </section>
       )}
 
-      {tower && (tower.recommendations.length > 0 || tower.impact) && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 20 }}>
-          {tower.recommendations.length > 0 && (
-            <section data-tour="carrier" style={card}>
-              <span style={eyebrow()}>Transportadora por ciudad</span>
-              <h3 style={{ ...h1, fontSize: 22, marginTop: 10 }}>Quién entrega más, según tus pedidos</h3>
-              <div style={{ display: 'grid', gap: 10, marginTop: 14 }}>
-                {tower.recommendations.slice(0, 3).map((r) => (
-                  <div key={r.city} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: '12px 14px', borderRadius: 12, background: C.creamSoft, border: `1px solid ${C.line}` }}>
-                    <div>
-                      <div style={{ fontWeight: 900 }}>{nice(r.city)}: usa {nice(r.use)}</div>
-                      <div style={{ ...muted, fontSize: 12.5 }}>{pct(r.best_rate)} vs. {pct(r.current_rate)} con {nice(r.instead_of)} · muestra {r.sample}</div>
-                    </div>
-                    <span style={{ fontWeight: 900, color: C.good, fontSize: 18, whiteSpace: 'nowrap' }}>+{dec(r.gap_pts)} pts</span>
-                  </div>
-                ))}
+      {tower && tower.recommendations.length > 0 && (
+        <section data-tour="carrier" style={card}>
+          <span style={eyebrow()}>Transportadora por ciudad</span>
+          <h3 style={{ ...h1, fontSize: 22, marginTop: 10 }}>Quién entrega más, según tus pedidos</h3>
+          <div style={{ display: 'grid', gap: 10, marginTop: 14 }}>
+            {tower.recommendations.slice(0, 3).map((r) => (
+              <div key={r.city} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: '12px 14px', borderRadius: 12, background: C.creamSoft, border: `1px solid ${C.line}` }}>
+                <div>
+                  <div style={{ fontWeight: 900 }}>{nice(r.city)}: usa {nice(r.use)}</div>
+                  <div style={{ ...muted, fontSize: 12.5 }}>{pct(r.best_rate)} vs. {pct(r.current_rate)} con {nice(r.instead_of)} · muestra {r.sample}</div>
+                </div>
+                <span style={{ fontWeight: 900, color: C.good, fontSize: 18, whiteSpace: 'nowrap' }}>+{dec(r.gap_pts)} pts</span>
               </div>
-            </section>
-          )}
-          {tower.impact && (
-            <section data-tour="impact" style={card}>
-              <span style={eyebrow()}>Medición de impacto{tower.mode === 'demo' ? ' · ejemplo' : ''}</span>
-              <h3 style={{ ...h1, fontSize: 22, marginTop: 10 }}>¿Cuántos se salvan si les escribes?</h3>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 14 }}>
-                <Mini label="Contactados" value={pct(tower.impact.contacted.rate)} sub={`${tower.impact.contacted.delivered} entregados`} color={C.good} bg={C.goodBg} />
-                <Mini label="Sin contactar" value={pct(tower.impact.not_contacted.rate)} sub={`${tower.impact.not_contacted.delivered} entregados`} color={C.bad} bg={C.badBg} />
-              </div>
-              <p style={{ ...muted, fontSize: 12.5, margin: '10px 0 0' }}>
-                {tower.mode === 'demo' ? 'Así se ve la medición en la cuenta real.' : !tower.impact.since ? 'Aún no hay pedidos vigilados.' : `Desde ${tower.impact.since} · ${tower.impact.tracked} pedidos vigilados · ${tower.impact.all.delivered} rescatados.`}
-              </p>
-            </section>
-          )}
-        </div>
+            ))}
+          </div>
+        </section>
       )}
 
       {k && <DailySummary demo={demo} />}
@@ -296,16 +265,6 @@ function Kpi({ label, value, unit, sub, accent = C.inkSoft }: { label: string; v
         {unit && <span style={{ fontWeight: 800, color: C.inkSoft }}>{unit}</span>}
       </div>
       <div style={{ fontSize: 13, fontWeight: 700, color: accent, marginTop: 2 }}>{sub}</div>
-    </div>
-  );
-}
-
-function Mini({ label, value, sub, color, bg }: { label: string; value: string; sub: string; color: string; bg: string }) {
-  return (
-    <div style={{ background: bg, borderRadius: 12, padding: '14px 16px' }}>
-      <div style={{ fontSize: 11, fontWeight: 900, color, textTransform: 'uppercase', letterSpacing: '0.08em' }}>{label}</div>
-      <div style={{ fontSize: 30, fontWeight: 900, color: C.ink }}>{value}</div>
-      <div style={{ fontSize: 12.5, fontWeight: 700, color: C.inkSoft }}>{sub}</div>
     </div>
   );
 }
