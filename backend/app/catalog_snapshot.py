@@ -155,7 +155,7 @@ async def crawl(call_tool: Callable[[str, dict[str, Any]], Awaitable[dict[str, A
     run_id = conn.execute("INSERT INTO runs (day, started_at, status) VALUES (?,?,?)", (day, STATUS["started_at"], "running")).lastrowid
     conn.commit()
     interval = 60.0 / max(1, RATE_PER_MIN)
-    start, pages, total, status, error = 0, 0, 0, "ok", None
+    start, pages, total, status, error, empty = 0, 0, 0, "ok", None, 0
     limit = max_pages or MAX_PAGES
     try:
         while pages < limit:
@@ -173,8 +173,12 @@ async def crawl(call_tool: Callable[[str, dict[str, Any]], Awaitable[dict[str, A
             pages += 1
             total += len(products)
             STATUS.update(pages=pages, products=total)
-            if len(products) < PAGE_SIZE:
-                break
+            if not products:  # Dropi devuelve ~87 por página aunque se pidan 100: solo se para con una página vacía
+                empty += 1
+                if empty >= 2:
+                    break
+            else:
+                empty = 0
             start += PAGE_SIZE
             await asyncio.sleep(max(0.0, interval - (time.monotonic() - t0)))
     except Exception as exc:  # la corrida queda registrada como parcial; lo guardado sirve
@@ -224,7 +228,7 @@ def has_day(day: str) -> bool:
         return False
     conn = connect()
     try:
-        row = conn.execute("SELECT 1 FROM runs WHERE day=? AND status='ok' LIMIT 1", (day,)).fetchone()
+        row = conn.execute("SELECT 1 FROM runs WHERE day=? AND status='ok' AND pages >= 50 LIMIT 1", (day,)).fetchone()
         return bool(row)
     finally:
         conn.close()
