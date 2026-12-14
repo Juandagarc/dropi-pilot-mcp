@@ -1245,15 +1245,19 @@ async def get_pre_dispatch(demo: bool = True) -> dict[str, Any]:
             {**item, "fingerprint": {**item.get("fingerprint", {}), "has_history": True}}
             for item in DEMO_PRE_DISPATCH if "PENDIENTE" in str(item.get("status") or "").upper()
         ]
-        demo_addr = [{"level": "mala", "flags": ["Sin número de casa o placa", "Sin barrio"]}, {"level": "ok", "flags": []},
-                     {"level": "revisar", "flags": ["Sin barrio"]}]
+        demo_cases = {  # (segmento, dirección) por pedido ficticio
+            "DEMO-1011": ("fiel", {"level": "ok", "flags": []}),
+            "DEMO-1012": ("nuevo", {"level": "revisar", "flags": ["Sin barrio"]}),
+            "DEMO-1001": ("devuelve", {"level": "mala", "flags": ["Sin número de casa o placa", "Sin barrio"]}),
+        }
+        demo_recs = {"BOGOTA": {"city": "BOGOTA", "use": "VELOCES", "instead_of": "ENVIA", "best_rate": 80, "current_rate": 47.6}}
         for i, item in enumerate(demo_pending):
             sem = item.get("semaphore", "UNKNOWN")
-            seg = ["devuelve", "fiel", "nuevo"][i % 3]
-            item["address_check"] = demo_addr[i % 3]
+            seg, addr = demo_cases.get(item["order_id"], ("nuevo", {"level": "ok", "flags": []}))
+            item["address_check"] = addr
             item["buyer_segment"] = seg
             item.update(dispatch.decide(segment=seg, buyer_orders=3 if seg != "nuevo" else 1, fingerprint_sem=sem,
-                                        address=item["address_check"], carrier=item.get("carrier", ""), recommended=None))
+                                        address=addr, carrier=item.get("carrier", ""), recommended=demo_recs.get(item["city"])))
         return {"mode": "demo", "items": demo_pending, "pending_count": len(demo_pending), "warning": "Ejemplos de demostración; no son pedidos reales."}
     await client.sync_access_token()
     if not client.access_token:
