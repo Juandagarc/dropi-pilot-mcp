@@ -78,6 +78,12 @@ def connect() -> sqlite3.Connection:
             pages INTEGER, products INTEGER, status TEXT, error TEXT);
         """
     )
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(runs)")}
+    if "next_start" not in cols:
+        conn.execute("ALTER TABLE runs ADD COLUMN next_start INTEGER DEFAULT 0")
+    if "complete" not in cols:
+        conn.execute("ALTER TABLE runs ADD COLUMN complete INTEGER DEFAULT 0")
+    conn.commit()
     return conn
 
 
@@ -166,11 +172,19 @@ async def crawl(call_tool: Callable[[str, dict[str, Any]], Awaitable[dict[str, A
         return {"started": False, "reason": "Ya hay una corrida en curso."}
     STATUS.update(running=True, pages=0, products=0, started_at=datetime.now(timezone.utc).isoformat(), last_error=None)
     day = delivery_tower.today_co().isoformat()
-    conn = await asyncio.to_thread(connect)
-    run_id = conn.execute("INSERT INTO runs (day, started_at, status) VALUES (?,?,?)", (day, STATUS["started_at"], "running")).lastrowid
+    conn = connect()  # todas las escrituras en el mismo hilo: un corte nunca deja una escritura a medias
+    # Si un reinicio cortó la foto de hoy, se retoma desde la última página guardada en vez de empezar de cero.
+    prev = conn.execute("SELECT id, next_start, pages, products FROM runs WHERE day=? AND complete=0 AND next_start>0 ORDER BY id DESC LIMIT 1", (day,)).fetchone()
+    if prev:
+        run_id, start, pages, total = prev[0], int(prev[1] or 0), int(prev[2] or 0), int(prev[3] or 0)
+        conn.execute("UPDATE runs SET status='running' WHERE id=?", (run_id,))
+    else:
+        run_id = conn.execute("INSERT INTO runs (day, started_at, status) VALUES (?,?,?)", (day, STATUS["started_at"], "running")).lastrowid
+        start, pages, total = 0, 0, 0
     conn.commit()
+    STATUS.update(pages=pages, products=total)
     interval = 60.0 / max(1, RATE_PER_MIN)
-    start, pages, total, status, error, empty = 0, 0, 0, "ok", None, 0
+    status, error, empty, complete = "ok", None, 0, False
     limit = max_pages or MAX_PAGES
     try:
         while pages < limit:
@@ -184,32 +198,39 @@ async def crawl(call_tool: Callable[[str, dict[str, Any]], Awaitable[dict[str, A
                 raise RuntimeError("Dropi rechazó varias veces la misma página del catálogo.")
             products = parse_products(res.get("raw") or "")
             retries = 0
-            while not products and retries < 4:  # si Dropi limita, devuelve páginas vacías un rato: esperar y reintentar
+            while not products and empty < 3 and retries < 3:  # si Dropi limita, devuelve páginas vacías un rato: esperar y reintentar
                 retries += 1
                 STATUS["last_error"] = f"Página vacía en {start}; reintento {retries}: {(res.get('raw') or '')[:80]}"
                 await asyncio.sleep(20 * retries)
                 res = await call_tool("list_products", {"page_size": PAGE_SIZE, "start_data": start, "get_stock": True})
                 products = parse_products(res.get("raw") or "")
             if products:
-                await asyncio.to_thread(_save_page, conn, day, products)
+                _save_page(conn, day, products)
             pages += 1
             total += len(products)
             STATUS.update(pages=pages, products=total)
             if not products:  # Dropi devuelve ~87 por página aunque se pidan 100: solo se para con una página vacía
                 empty += 1
                 if empty >= 10:  # el catálogo termina entre 300.000 y 400.000; solo se para con muchas vacías seguidas
+                    complete = True
                     break
             else:
                 empty = 0
             start += PAGE_SIZE
+            conn.execute("UPDATE runs SET next_start=?, pages=?, products=? WHERE id=?", (start, pages, total, run_id))
+            conn.commit()
             await asyncio.sleep(max(0.0, interval - (time.monotonic() - t0)))
+        else:
+            complete = True
     except Exception as exc:  # la corrida queda registrada como parcial; lo guardado sirve
         status, error = "partial", f"{type(exc).__name__}: {exc}"[:300]
         STATUS["last_error"] = error
         logger.warning("Corrida del catálogo incompleta: %s", error)
     finally:
-        conn.execute("UPDATE runs SET finished_at=?, pages=?, products=?, status=?, error=? WHERE id=?",
-                     (datetime.now(timezone.utc).isoformat(), pages, total, status, error, run_id))
+        if not complete and status == "ok":
+            status = "interrupted"  # reinicio o cancelación: se retoma en la próxima arrancada
+        conn.execute("UPDATE runs SET finished_at=?, pages=?, products=?, status=?, error=?, complete=? WHERE id=?",
+                     (datetime.now(timezone.utc).isoformat(), pages, total, status, error, 1 if complete else 0, run_id))
         conn.commit()
         conn.close()
         STATUS["running"] = False
@@ -253,7 +274,7 @@ def has_day(day: str) -> bool:
         return False
     conn = connect()
     try:
-        row = conn.execute("SELECT 1 FROM runs WHERE day=? AND status='ok' AND products >= 50000 LIMIT 1", (day,)).fetchone()
+        row = conn.execute("SELECT 1 FROM runs WHERE day=? AND complete=1 LIMIT 1", (day,)).fetchone()
         return bool(row)
     finally:
         conn.close()
