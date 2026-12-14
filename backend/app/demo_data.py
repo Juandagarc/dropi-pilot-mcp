@@ -2,6 +2,30 @@
 
 DEMO_PRE_DISPATCH = [
     {
+        "order_id": "DEMO-1011",
+        "status": "PENDIENTE",
+        "city": "MEDELLIN",
+        "carrier": "INTERRAPIDISIMO",
+        "phone_masked": "•••• ••11",
+        "total": 129900,
+        "fingerprint": {"buyer_type": "Recurrente", "risk_label": "Confiable", "delivery_probability": 100.0, "return_probability": 0.0},
+        "city_delivery_rate": 66.7,
+        "semaphore": "GREEN",
+        "recommendation": "Riesgo histórico bajo.",
+    },
+    {
+        "order_id": "DEMO-1012",
+        "status": "PENDIENTE",
+        "city": "BOGOTA",
+        "carrier": "ENVIA",
+        "phone_masked": "•••• ••12",
+        "total": 99900,
+        "fingerprint": {"buyer_type": "Sin registro", "risk_label": "Sin historial", "delivery_probability": None, "return_probability": None},
+        "city_delivery_rate": 47.6,
+        "semaphore": "UNKNOWN",
+        "recommendation": "Sin historial en Dropi.",
+    },
+    {
         "order_id": "DEMO-1001",
         "status": "PENDIENTE",
         "city": "VILLAVICENCIO",

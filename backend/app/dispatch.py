@@ -78,8 +78,7 @@ def decide(*, segment: str | None, buyer_orders: int, fingerprint_sem: str, addr
             and str(recommended.get("instead_of", "")).upper() == str(carrier).upper():
         carrier_tip = (f"En {str(recommended.get('city', '')).title()} {str(recommended['use']).title()} entrega "
                        f"{str(recommended.get('best_rate')).replace('.', ',')} % frente a {str(recommended.get('current_rate')).replace('.', ',')} % de {str(carrier).title()}")
-        reasons.append("Cambia de transportadora: " + carrier_tip)
-        score += 1
+        reasons.append("Cambia de transportadora: " + carrier_tip)  # recomendación, no suma riesgo del comprador
     decision = "frenar" if score >= 3 else ("confirmar" if score >= 1 else "sale")
     action = {
         "frenar": "No generes la guía todavía: confirma por WhatsApp (dirección completa y que va a recibir) o pide anticipo.",
