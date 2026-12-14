@@ -207,9 +207,12 @@ async def nightly_loop(get_call_tool: Callable[[], Callable[[str, dict[str, Any]
     await asyncio.sleep(60)
     try:
         if not await asyncio.to_thread(has_day, delivery_tower.today_co().isoformat()):
-            call = get_call_tool()
-            if call:
-                await crawl(call)
+            for _ in range(60):  # la sesión de Dropi puede tardar en cargar después de un reinicio
+                call = get_call_tool()
+                if call:
+                    await crawl(call)
+                    break
+                await asyncio.sleep(60)
     except Exception as exc:
         logger.warning("No se pudo tomar la foto inicial del catálogo: %s", type(exc).__name__)
     while True:

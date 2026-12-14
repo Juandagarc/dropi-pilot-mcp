@@ -1062,7 +1062,13 @@ def _store_call_tool():
     """Llamadas al MCP con la sesión de la tienda (no la de un visitante)."""
     client: DropiMcpClient = _STATE["client"]
     if not client.access_token and not client.token_provider:
-        return None
+        try:
+            _autoload_qilian_token()  # carga la sesión de la tienda si aún no está en memoria
+        except Exception:
+            return None
+        client = _STATE["client"]
+        if not client.access_token and not client.token_provider:
+            return None
 
     async def call(name: str, args: dict[str, Any]) -> dict[str, Any]:
         c: DropiMcpClient = _STATE["client"]
