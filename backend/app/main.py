@@ -74,7 +74,7 @@ async def prevent_stale_spa_shell(request: Request, call_next):
 # DROPIPILOT_ACCESS_KEY (cookie de sesión, cabecera X-DropiPilot-Key o Bearer).
 _SESSION_COOKIE = "dropipilot_session"
 _PUBLIC_API_PATHS = {"/api/health", "/api/session", "/api/session/logout", "/api/resources",
-                     "/api/visitor/pkce-url", "/api/visitor/exchange", "/api/visitor/logout"}
+                     "/api/visitor/pkce-url", "/api/visitor/exchange", "/api/visitor/logout", "/api/copilot/ask"}
 _PUBLIC_API_PREFIXES = ("/api/map/geometry/", "/api/skill/")
 _DEMO_CAPABLE_PREFIXES = (
     "/api/orders", "/api/pilar2/pre-dispatch", "/api/pilar3/pnl", "/api/opportunities",
@@ -2469,7 +2469,7 @@ async def audit_money_leaks(demo: bool = True) -> dict[str, Any]:
 
 
 @app.post("/api/copilot/ask")
-async def copilot_ask(body: CopilotIn) -> dict[str, Any]:
+async def copilot_ask(body: CopilotIn, request: Request) -> dict[str, Any]:
     import re as _re
     import time as _time
 
@@ -2479,7 +2479,11 @@ async def copilot_ask(body: CopilotIn) -> dict[str, Any]:
 
     # 1. Detect phone check intent
     m_phone = _re.search(r"\b(3\d{9})\b", q)
-    if ("despachar" in q or "crear" in q or "pedido" in q) and m_phone:
+    if m_phone and ("despachar" in q or "crear" in q or "pedido" in q or "comprador" in q or "revisa" in q):
+        if not (_request_authenticated(request) or _visitor() is not None):
+            return {"answer": "🔒 Consultar el historial de un celular es solo para el dueño de la tienda o con **tu propia cuenta** (botón «Conectar mi Dropi»). Así nadie revisa compradores ajenos.",
+                    "trace": [{"step": 1, "tool": "privacidad", "ms": 0, "status": "BLOQUEADO", "detail": "Consulta por celular sin clave del dueño ni cuenta propia"}],
+                    "total_ms": int((_time.perf_counter() - t0) * 1000)}
         ph = m_phone.group(1)
         s1 = _time.perf_counter()
         chk = await check_phone_live(PreDispatchCheckIn(phone=ph, city="BOGOTA"))
@@ -2510,7 +2514,48 @@ async def copilot_ask(body: CopilotIn) -> dict[str, Any]:
             answer = f"✅ **Comprador `{_mask_phone(ph)}` sin alertas** ({chk.get('recommendation')})."
         return {"answer": answer, "trace": trace, "total_ms": int((_time.perf_counter() - t0) * 1000)}
 
-    # 2. P&L / year / rentabilidad
+    # 2. Pedidos de una ciudad ("revisa el comprador de Florencia, Cauca")
+    import unicodedata as _ud
+    def _plain(text: str) -> str:
+        return "".join(ch for ch in _ud.normalize("NFD", text.casefold()) if _ud.category(ch) != "Mn")
+    s1 = _time.perf_counter()
+    until_d = delivery_tower.today_co()
+    listing = await list_all_orders(demo=False, from_date=until_d - timedelta(days=89), until_date=until_d)
+    orders = listing.get("items") or []
+    q_plain = _plain(q)
+    by_city: dict[str, list[dict[str, Any]]] = {}
+    for o in orders:
+        city = str(o.get("city") or "").strip()
+        if len(city) >= 4:
+            by_city.setdefault(city, []).append(o)
+    matches = [c for c in by_city if _re.search(rf"\b{_re.escape(_plain(c))}\b", q_plain)]
+    if matches:
+        city = max(matches, key=len)
+        rows = sorted(by_city[city], key=lambda o: str(o.get("created_at") or ""), reverse=True)
+        delivered = sum(1 for o in rows if delivery_tower.is_delivered(delivery_tower.norm_status(o.get("status"))))
+        returned = sum(1 for o in rows if delivery_tower.is_returned(delivery_tower.norm_status(o.get("status"))))
+        closed = delivered + returned
+        rate = round(100 * delivered / closed, 1) if closed else None
+        carriers: dict[str, list[int]] = {}
+        for o in rows:
+            st = delivery_tower.norm_status(o.get("status"))
+            c = carriers.setdefault(str(o.get("shipping_company") or "Sin transportadora"), [0, 0])
+            if delivery_tower.is_delivered(st): c[0] += 1
+            elif delivery_tower.is_returned(st): c[1] += 1
+        trace.append({"step": 1, "tool": "list_orders (Dropi MCP)", "ms": int((_time.perf_counter() - s1) * 1000), "status": "OK",
+                      "detail": f"{len(orders)} pedidos de 90 días leídos; {len(rows)} en {city.title()}"})
+        carrier_txt = " · ".join(f"{k.title()}: {v[0]} entregados / {v[1]} devueltos" for k, v in carriers.items())
+        lines = [f"• #{o.get('order_id')} · {str(o.get('status') or '').capitalize()} · {str(o.get('shipping_company') or '').title()} · {o.get('customer_name') or 'Cliente'} · {str(o.get('created_at') or '')[:10]}" for o in rows[:8]]
+        answer = (
+            f"📍 **{city.title()} · últimos 90 días:** {len(rows)} pedidos, {delivered} entregados, {returned} devueltos"
+            + (f" (**{str(rate).replace('.', ',')} %** de efectividad)." if rate is not None else ".")
+            + (f"\n• Transportadoras: {carrier_txt}" if carrier_txt else "")
+            + "\n" + "\n".join(lines)
+            + "\nLos nombres y teléfonos de los compradores van ocultos."
+        )
+        return {"answer": answer, "trace": trace, "total_ms": int((_time.perf_counter() - t0) * 1000)}
+
+    # 3. P&L / year / rentabilidad
     if "p&l" in q or "pnl" in q or "año" in q or "utilidad" in q or "ciudad" in q or "plata" in q:
         s1 = _time.perf_counter()
         pnl_res = await get_pnl(demo=False, from_date="2026-01-01", until_date=delivery_tower.today_co().isoformat(), ad_spend=500000)
@@ -2532,7 +2577,7 @@ async def copilot_ask(body: CopilotIn) -> dict[str, Any]:
         )
         return {"answer": answer, "trace": trace, "total_ms": int((_time.perf_counter() - t0) * 1000)}
 
-    # 3. Default: pre_dispatch_audit
+    # 4. Default: pre_dispatch_audit
     s1 = _time.perf_counter()
     aud = await get_pre_dispatch(demo=False)
     items = aud.get("items", [])
