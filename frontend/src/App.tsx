@@ -130,7 +130,7 @@ const TOOL_DEFAULTS: Record<string, string> = {
   get_customer_fingerprint_profile: '{\n  "phone": "3000000000"\n}',
   quote_shipping: '{\n  "city_id": 11001,\n  "with_collection": true,\n  "products": [{ "id": 123456, "quantity": 1 }]\n}',
   search_cities: '{\n  "name": "Medellín"\n}',
-  list_products: '{}',
+  list_products: '{\n  "search": "her loss",\n  "page_size": 10\n}',
   list_carriers: '{}',
   list_departments: '{}',
   list_statuses: '{}',
@@ -1669,15 +1669,15 @@ export default function App() {
         const parsedTbl = swaggerOut ? parseTable(swaggerOut) : null;
 
         const parseProductCards = (raw: string) => {
-          const blocks = raw.split(/\n-\s+id:\s*/).slice(1);
+          const blocks = raw.split(/\r?\n\s*-\s+id:\s*/).slice(1);
           if (!blocks.length) return null;
           return blocks
             .map((b) => {
-              const name = (b.match(/\nname:\s*(.+)/) || [])[1]?.trim() || '';
-              const sale = (b.match(/\nsale_price:\s*(\d+)/) || [])[1] || '0';
-              const sug = (b.match(/\nsuggested_price:\s*(\d+)/) || [])[1] || sale;
-              const stk = (b.match(/\nstock:\s*(\d+)/) || [])[1] || '0';
-              const img = (b.match(/gallery\[\d+\]\{urlS3\}:\s*[\r\n]+\s*(https?:\/\/\S+)/) || [])[1]?.trim() || '';
+              const name = (b.match(/\r?\n\s*name:\s*(.+)/) || [])[1]?.trim().replace(/^"|"$/g, '') || '';
+              const sale = (b.match(/\r?\n\s*sale_price:\s*(\d+)/) || [])[1] || '0';
+              const sug = (b.match(/\r?\n\s*suggested_price:\s*(\d+)/) || [])[1] || sale;
+              const stk = (b.match(/\r?\n\s*stock:\s*(\d+)/) || [])[1] || '0';
+              const img = (b.match(/gallery\[\d+\]\{urlS3\}:\s*[\r\n]+\s*"?(https?:\/\/[^\s"]+)"?/) || [])[1]?.trim() || '';
               return name ? { name, sale: Number(sale), sug: Number(sug), stk: Number(stk), img } : null;
             })
             .filter(Boolean) as { name: string; sale: number; sug: number; stk: number; img: string }[];
