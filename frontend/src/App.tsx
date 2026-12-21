@@ -343,9 +343,11 @@ export default function App() {
           setConnected(Boolean(h.connected));
           setAuthenticated(Boolean(h.authenticated));
           setAccount(h.account === 'visitor' ? 'visitor' : 'store');
-          if (h.connected || h.account === 'visitor') {
+          if (h.account === 'visitor' || (h.authenticated && h.connected)) {
             setDemoMode(false);
+            setShowLanding(false);
           } else {
+            setDemoMode(true);
             setShowLanding(true);
           }
         })
@@ -496,14 +498,14 @@ export default function App() {
             DropiPilot lee tus pedidos con el MCP oficial de Dropi y te dice a quién escribirle hoy. Tu Claude te da el mensaje.
           </p>
           <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 28 }}>
-            <button type="button" onClick={() => { setShowLanding(false); setDemoMode(!connected); setTab('tower'); setTourOpen(true); }} style={{ ...themeBtn('primary'), fontSize: 16, padding: '15px 26px' }}>
+            <button type="button" onClick={() => void connectMyDropi()} style={{ ...themeBtn('primary'), fontSize: 16, padding: '15px 26px' }}>
+              <Lock size={16} /> Conectar mi Dropi
+            </button>
+            <button type="button" onClick={() => { setShowLanding(false); setDemoMode(!(authenticated && connected) && account !== 'visitor'); setTab('tower'); setTourOpen(true); }} style={{ ...themeBtn('ghost'), fontSize: 16, padding: '15px 26px' }}>
               <Live kind="twinkle"><Compass size={18} /></Live> Hacer el recorrido guiado
             </button>
-            <button type="button" onClick={() => { setShowLanding(false); setDemoMode(!connected); }} style={{ ...themeBtn('ghost'), fontSize: 16, padding: '15px 26px' }}>
-              {connected ? 'Ver la tienda en vivo' : 'Ver la demo'}
-            </button>
-            <button type="button" onClick={() => void connectMyDropi()} style={{ ...themeBtn('ghost'), fontSize: 16, padding: '15px 26px' }}>
-              <Lock size={16} /> Conectar mi Dropi
+            <button type="button" onClick={() => { setShowLanding(false); setDemoMode(!(authenticated && connected) && account !== 'visitor'); }} style={{ ...themeBtn('ghost'), fontSize: 16, padding: '15px 26px' }}>
+              {(authenticated && connected) || account === 'visitor' ? 'Ver mi tienda en vivo' : 'Ver la demo'}
             </button>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12, marginTop: 40 }}>

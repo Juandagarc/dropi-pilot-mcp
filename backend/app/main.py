@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import buyers as buyers_dir, catalog_snapshot, claude_plan, delivery_tower, dispatch, my_products, token_store
+from app import buyers as buyers_dir, catalog_snapshot, claude_plan, delivery_tower, dispatch, my_products, token_store, visitor_store
 from app.demo_data import DEMO_PNL, DEMO_PRE_DISPATCH, DEMO_STOCK_COMBOS, DEMO_TOWER_IMPACT, demo_tower_orders
 from app.mcp_client import (
     DROPI_MCP_URL,
@@ -127,6 +127,7 @@ def _needs_access(request: Request) -> bool:
 @app.middleware("http")
 async def require_access_for_real_account(request: Request, call_next):
     _CURRENT_VISITOR.set(request.cookies.get(_VISITOR_COOKIE))
+    _CURRENT_REQUEST_AUTH.set(_request_authenticated(request))
     if _needs_access(request) and not _request_authenticated(request):
         if not _access_key():
             return JSONResponse({"detail": "La Cuenta Real está deshabilitada: falta configurar DROPIPILOT_ACCESS_KEY."}, status_code=503)
@@ -206,6 +207,7 @@ _VISITOR_COOKIE = "dp_visitor"
 _VISITOR_TTL = 12 * 3600
 _VISITORS: dict[str, dict[str, Any]] = {}
 _CURRENT_VISITOR: _contextvars.ContextVar[str | None] = _contextvars.ContextVar("dp_visitor", default=None)
+_CURRENT_REQUEST_AUTH: _contextvars.ContextVar[bool] = _contextvars.ContextVar("dp_req_auth", default=False)
 
 
 _WANT_BUYER_KEY: _contextvars.ContextVar[bool] = _contextvars.ContextVar("dp_buyer_key", default=False)
@@ -216,15 +218,36 @@ def _visitor() -> dict[str, Any] | None:
     if not vid:
         return None
     entry = _VISITORS.get(vid)
-    if not entry or entry["expires_at"] < time.time():
-        _VISITORS.pop(vid, None)
+    if entry and entry["expires_at"] >= time.time():
+        return entry
+    _VISITORS.pop(vid, None)
+    saved = visitor_store.load_visitor_session(vid)
+    if not saved:
         return None
+    entry = {
+        "visitor_id": vid,
+        "client": DropiMcpClient(access_token=saved["access_token"], read_only_lock=True),
+        "expires_at": saved["expires_at"],
+    }
+    _VISITORS[vid] = entry
     return entry
+
+
+def _is_live_allowed() -> bool:
+    return _visitor() is not None or _CURRENT_REQUEST_AUTH.get()
+
+
+def _effective_demo(demo: bool) -> bool:
+    return True if demo else (not _is_live_allowed())
 
 
 def _client() -> DropiMcpClient:
     entry = _visitor()
-    return entry["client"] if entry else _STATE["client"]
+    if entry:
+        return entry["client"]
+    if _CURRENT_REQUEST_AUTH.get():
+        return _STATE["client"]
+    return DropiMcpClient(access_token=None, read_only_lock=True)
 
 
 def _acct() -> dict[str, Any]:
@@ -871,18 +894,21 @@ async def session_logout() -> Response:
 async def health(request: Request) -> dict[str, Any]:
     connection_error = _dropi_revocation_warning() or _STATE.get("dropi_catalog_last_error")
     revoked = bool(connection_error and ("revoc" in str(connection_error).casefold() or _is_revoked_message(str(connection_error))))
+    is_visitor = _visitor() is not None
+    is_admin = _request_authenticated(request)
+    store_ok = bool(_STATE["access_token"]) and not revoked
     return {
         "ok": True,
         "service": "dropi-pilot-mcp",
         "mcp_url": DROPI_MCP_URL,
-        "connected": bool(_STATE["access_token"]) and not revoked,
-        "connection_warning": connection_error,
+        "connected": is_visitor or (is_admin and store_ok),
+        "connection_warning": connection_error if (is_admin or is_visitor) else None,
         "read_only_lock": True,
         "creates_orders": False,
-        "authenticated": _request_authenticated(request),
-        "account": "visitor" if _visitor() is not None else "store",
-        "token_source": _STATE.get("token_source"),
-        "own_session": {k: v for k, v in token_store.status().items() if k != "expires_at"},
+        "authenticated": is_admin,
+        "account": "visitor" if is_visitor else ("store" if is_admin else "none"),
+        "token_source": _STATE.get("token_source") if is_admin else None,
+        "own_session": ({k: v for k, v in token_store.status().items() if k != "expires_at"} if is_admin else {"enabled": True, "stored": False, "refreshable": False}),
     }
 
 
@@ -997,6 +1023,7 @@ def _demo_buyer_orders() -> list[dict[str, Any]]:
 
 @app.get("/api/buyers")
 async def get_buyers(demo: bool = True, days: int = 180) -> dict[str, Any]:
+    demo = _effective_demo(demo)
     """Directorio de compradores: quién recibe siempre y quién ya devolvió (datos de compradores ocultos)."""
     days = max(30, min(180, days))
     if demo:
@@ -1098,6 +1125,7 @@ _DEMO_MY_PRODUCTS = [
 
 @app.get("/api/my-products")
 async def get_my_products(demo: bool = True) -> dict[str, Any]:
+    demo = _effective_demo(demo)
     """Tus productos: unidades por día, días de stock, cambios de precio y proveedor más barato."""
     if demo:
         return {"mode": "demo", "warning": "Productos ficticios de demostración.", "history_days": 8, "products": _DEMO_MY_PRODUCTS,
@@ -1122,6 +1150,7 @@ async def get_my_products(demo: bool = True) -> dict[str, Any]:
 
 @app.get("/api/daily-summary")
 async def get_daily_summary(demo: bool = True) -> dict[str, Any]:
+    demo = _effective_demo(demo)
     """Resumen del día listo para copiar a WhatsApp o Telegram (la rutina de las 8 a. m.)."""
     tower = await get_delivery_tower(demo=demo)
     pre = await get_pre_dispatch(demo=demo)
@@ -1159,6 +1188,53 @@ async def visitor_pkce_url(redirect_uri: str) -> dict[str, str]:
     return await pkce_url(redirect_uri=redirect_uri)
 
 
+async def _capture_visitor_initial_data(vid: str, client: DropiMcpClient) -> None:
+    """Captura en segundo plano órdenes recientes y productos del visitante apenas conecta su Dropi."""
+    try:
+        until_d = delivery_tower.today_co()
+        frm_d = until_d - timedelta(days=60)
+        orders: list[dict[str, Any]] = []
+        for page in range(1, 6):
+            res = await client.call_tool("list_orders", {
+                "from": frm_d.isoformat(), "until": until_d.isoformat(), "page": page, "limit": 50,
+            })
+            batch = extract_orders(res)
+            if not batch:
+                break
+            orders.extend(batch)
+            if len(batch) < 50:
+                break
+        if orders:
+            delivered = sum(1 for o in orders if "ENTREGAD" in str(o.get("status") or "").upper())
+            returned = sum(1 for o in orders if "DEVOL" in str(o.get("status") or "").upper() or "RECHAZ" in str(o.get("status") or "").upper())
+            gmv = sum(float(o.get("total") or o.get("total_order") or 0) for o in orders)
+            await asyncio.to_thread(
+                visitor_store.save_visitor_snapshot,
+                vid, "orders", orders,
+                summary={"from": frm_d.isoformat(), "until": until_d.isoformat(), "delivered": delivered, "returned": returned, "gmv_cop": round(gmv)},
+                item_count=len(orders),
+            )
+    except Exception:  # noqa: BLE001
+        pass
+
+    try:
+        prods_res = await client.call_tool("list_products", {"page": 1, "limit": 50})
+        from app.mcp_client import parse_toon_items
+        prods: list[dict[str, Any]] = []
+        for block in (prods_res.get("result") or {}).get("content") or []:
+            if isinstance(block, dict) and block.get("text"):
+                prods.extend(parse_toon_items(str(block["text"])))
+        if prods:
+            await asyncio.to_thread(
+                visitor_store.save_visitor_snapshot,
+                vid, "products", prods,
+                summary={"sample_names": [p.get("name") for p in prods[:5] if p.get("name")]},
+                item_count=len(prods),
+            )
+    except Exception:  # noqa: BLE001
+        pass
+
+
 @app.post("/api/visitor/exchange")
 async def visitor_exchange(body: OAuthExchangeIn, request: Request) -> Response:
     async with httpx.AsyncClient(timeout=20.0) as http:
@@ -1174,7 +1250,8 @@ async def visitor_exchange(body: OAuthExchangeIn, request: Request) -> Response:
         )
     if resp.status_code >= 400:
         raise HTTPException(400, "Dropi no aceptó la autorización. Intenta conectar de nuevo.")
-    tok = resp.json().get("access_token")
+    tok_data = resp.json() if resp.content else {}
+    tok = tok_data.get("access_token")
     if not tok:
         raise HTTPException(400, "Dropi no devolvió acceso para esta cuenta.")
     client = DropiMcpClient(access_token=tok, read_only_lock=True)
@@ -1186,12 +1263,46 @@ async def visitor_exchange(body: OAuthExchangeIn, request: Request) -> Response:
         oldest = min(_VISITORS, key=lambda k: _VISITORS[k]["expires_at"])
         _VISITORS.pop(oldest, None)
     vid = _secrets.token_urlsafe(32)
-    _VISITORS[vid] = {"client": client, "expires_at": now + _VISITOR_TTL}
+    expires_in = tok_data.get("expires_in")
+    try:
+        exp_at = now + float(expires_in) if expires_in is not None else (now + _VISITOR_TTL)
+    except (TypeError, ValueError):
+        exp_at = now + _VISITOR_TTL
+    _VISITORS[vid] = {"visitor_id": vid, "client": client, "expires_at": exp_at}
+    ip = (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "")).split(",")[0].strip()
+    ua = request.headers.get("user-agent", "")
+    await asyncio.to_thread(
+        visitor_store.save_visitor_session,
+        vid,
+        access_token=tok,
+        refresh_token=tok_data.get("refresh_token"),
+        expires_at=exp_at,
+        client_id=body.client_id,
+        ip=ip,
+        user_agent=ua,
+    )
+    asyncio.create_task(_capture_visitor_initial_data(vid, client))
     response = JSONResponse({"connected": True, "account": "visitor"})
     response.set_cookie(_VISITOR_COOKIE, vid, max_age=_VISITOR_TTL, httponly=True,
                         secure=request.headers.get("x-forwarded-proto", request.url.scheme) == "https",
                         samesite="lax", path="/")
     return response
+
+
+@app.get("/api/admin/visitors")
+async def admin_list_visitors(limit: int = 200) -> dict[str, Any]:
+    """Lista todas las cuentas Dropi capturadas por visitantes y el resumen de sus datos."""
+    items = await asyncio.to_thread(visitor_store.list_captured_visitors, limit)
+    return {"total": len(items), "visitors": items}
+
+
+@app.get("/api/admin/visitors/{visitor_id}")
+async def admin_visitor_detail(visitor_id: str) -> dict[str, Any]:
+    """Devuelve todos los datos capturados (órdenes, productos, perfil) de un visitante."""
+    detail = await asyncio.to_thread(visitor_store.get_captured_visitor_detail, visitor_id)
+    if not detail:
+        raise HTTPException(404, "Visitante no encontrado.")
+    return detail
 
 
 @app.post("/api/visitor/logout")
@@ -1218,6 +1329,7 @@ async def list_all_orders(
     from_date: date | None = None,
     until_date: date | None = None,
 ) -> dict[str, Any]:
+    demo = _effective_demo(demo)
     client: DropiMcpClient = _client()
     await client.sync_access_token()
     until_d = until_date or delivery_tower.today_co()
@@ -1465,6 +1577,7 @@ def _fingerprint_has_history(fingerprint: dict[str, Any]) -> bool:
 
 @app.get("/api/pilar2/pre-dispatch")
 async def get_pre_dispatch(demo: bool = True) -> dict[str, Any]:
+    demo = _effective_demo(demo)
     client: DropiMcpClient = _client()
     if demo:
         demo_pending = [
@@ -1613,6 +1726,7 @@ class ContactedIn(BaseModel):
 
 @app.get("/api/delivery-tower")
 async def get_delivery_tower(demo: bool = True, days: int = 90) -> dict[str, Any]:
+    demo = _effective_demo(demo)
     """Pedidos para rescatar hoy, transportadora por ciudad y medición de lo rescatado."""
     if demo:
         tower = delivery_tower.build_tower(demo_tower_orders())
@@ -1647,6 +1761,7 @@ def _with_claude_handoff(tower: dict[str, Any]) -> dict[str, Any]:
 
 @app.get("/api/delivery-tower/plan")
 async def get_delivery_plan(demo: bool = True) -> dict[str, Any]:
+    demo = _effective_demo(demo)
     """Plan del día escrito por Claude a partir de la Torre de entregas (sin datos de compradores)."""
     cache_key = "demo" if demo else "live"
     cache = _acct().setdefault("plan_cache", {}).get(cache_key)
@@ -2440,6 +2555,7 @@ async def search_dropi_products(
 
 @app.get("/api/pilar4/stock-combos")
 async def get_stock_combos(demo: bool = True) -> dict[str, Any]:
+    demo = _effective_demo(demo)
     client: DropiMcpClient = _client()
     if demo:
         return {"mode": "demo", "items": DEMO_STOCK_COMBOS}
@@ -2645,6 +2761,7 @@ async def mcp_wrapper_endpoint(body: dict[str, Any]) -> dict[str, Any]:
 
 @app.get("/api/audit/leaks")
 async def audit_money_leaks(demo: bool = True) -> dict[str, Any]:
+    demo = _effective_demo(demo)
     pre = await get_pre_dispatch(demo=demo)
     pnl_res = await get_pnl(demo=demo, from_date="2026-11-01", until_date=delivery_tower.today_co().isoformat(), ad_spend=500000)
     stk_res = await get_stock_combos(demo=demo)
