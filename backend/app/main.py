@@ -119,7 +119,7 @@ def _needs_access(request: Request) -> bool:
     if request.method == "GET" and path.startswith(_DEMO_CAPABLE_PREFIXES):
         # Vista pública de la tienda: solo lectura y con los datos de compradores ocultos en el servidor.
         return False
-    if path in {"/api/pilar2/check-phone", "/api/products/search", "/api/freight/estimate"} and _visitor() is not None:
+    if path in {"/api/pilar2/check-phone", "/api/products/search", "/api/freight/estimate", "/api/swagger/call"} and _visitor() is not None:
         return False  # el visitante consulta y cotiza únicamente su propia cuenta Dropi
     return True
 
@@ -2679,7 +2679,8 @@ async def get_stock_combos(demo: bool = True) -> dict[str, Any]:
 
 @app.post("/api/swagger/call")
 async def swagger_call(body: ToolCallIn) -> dict[str, Any]:
-    client: DropiMcpClient = _STATE["client"]
+    client: DropiMcpClient = _client()
+    await client.sync_access_token()
     if not client.access_token:
         raise HTTPException(401, "Conecta un token OAuth2 de Dropi primero para ejecutar llamadas en vivo.")
     try:
