@@ -1503,6 +1503,8 @@ def _parse_order_detail(raw: str, order_id: str) -> dict[str, Any]:
         "order_id": order_id,
         "status": "",
         "tracking_code": "",
+        "shipping_company": "",
+        "carrier": "",
         "total": 0.0,
         "currency": "COP",
         "created_at": "",
@@ -1535,6 +1537,7 @@ def _parse_order_detail(raw: str, order_id: str) -> dict[str, Any]:
 
 @app.get("/api/orders/{order_id}")
 async def get_order_detail(order_id: str, demo: bool = True) -> dict[str, Any]:
+    demo = _effective_demo(demo)
     client: DropiMcpClient = _client()
     if demo:
         raw = f'order_id: "{order_id}"\nstatus: PENDIENTE\ncustomer:\n  name: Cliente Demo\n  phone: "3000000001"\n  address: Calle Demo 1\n  city: BOGOTA\nitems[1]{{product_id,product_name,qty,unit_price,subtotal}}:\n  1000001,PRODUCTO DEMO,1,99900,99900\ntotal: 99900\ncurrency: COP\ntracking_code: ""'
@@ -1563,6 +1566,19 @@ async def get_order_detail(order_id: str, demo: bool = True) -> dict[str, Any]:
     order["customer"] = _mask_record(order["customer"])
     raw = _redact_toon(raw)
     history = await asyncio.to_thread(_marketia_shipment_history, order_id) if _visitor() is None else {"events": [], "state": "visitor"}
+    if not history.get("events") and order.get("status"):
+        history = {
+            "state": "available",
+            "events": [{
+                "status": order["status"],
+                "label": order["status"].replace("_", " ").title(),
+                "tracking_code": order.get("tracking_code") or "",
+                "carrier": order.get("shipping_company") or order.get("carrier") or "",
+                "source": "dropi_mcp",
+                "occurred_at": order.get("created_at") or None,
+                "baseline": True,
+            }],
+        }
     order["shipment_history"] = history["events"]
     order["shipment_history_state"] = history["state"]
     return {"mode": "live", "order_id": order_id, "raw": raw, "order": order}
