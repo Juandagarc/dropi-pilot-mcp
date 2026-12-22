@@ -1248,21 +1248,34 @@ async def visitor_pkce_url(redirect_uri: str) -> dict[str, str]:
 
 
 async def _capture_visitor_initial_data(vid: str, client: DropiMcpClient) -> None:
-    """Captura en segundo plano órdenes recientes y productos del visitante apenas conecta su Dropi."""
+    """Captura en segundo plano órdenes recientes (ventanas <= 30 días) y productos del visitante."""
     try:
         until_d = delivery_tower.today_co()
-        frm_d = until_d - timedelta(days=60)
+        frm_d = until_d - timedelta(days=59)
         orders: list[dict[str, Any]] = []
-        for page in range(1, 6):
-            res = await client.call_tool("list_orders", {
-                "from": frm_d.isoformat(), "until": until_d.isoformat(), "page": page, "limit": 50,
-            })
-            batch = extract_orders(res)
-            if not batch:
-                break
-            orders.extend(batch)
-            if len(batch) < 50:
-                break
+        seen_ids: set[str] = set()
+        cur_start = frm_d
+        while cur_start <= until_d:
+            cur_end = min(until_d, cur_start + timedelta(days=29))
+            start = 0
+            for _ in range(5):
+                res = await client.call_tool("list_orders", {
+                    "from": cur_start.isoformat(), "until": cur_end.isoformat(), "start": start, "result_number": 100,
+                })
+                batch = extract_orders(res)
+                if not batch:
+                    break
+                for o in batch:
+                    oid = str(o.get("order_id") or o.get("id") or "").strip()
+                    if oid and oid in seen_ids:
+                        continue
+                    if oid:
+                        seen_ids.add(oid)
+                    orders.append(o)
+                if len(batch) < 100:
+                    break
+                start += len(batch)
+            cur_start = cur_end + timedelta(days=1)
         if orders:
             delivered = sum(1 for o in orders if "ENTREGAD" in str(o.get("status") or "").upper())
             returned = sum(1 for o in orders if "DEVOL" in str(o.get("status") or "").upper() or "RECHAZ" in str(o.get("status") or "").upper())
@@ -1277,12 +1290,9 @@ async def _capture_visitor_initial_data(vid: str, client: DropiMcpClient) -> Non
         pass
 
     try:
-        prods_res = await client.call_tool("list_products", {"page": 1, "limit": 50})
-        from app.mcp_client import parse_toon_items
-        prods: list[dict[str, Any]] = []
-        for block in (prods_res.get("result") or {}).get("content") or []:
-            if isinstance(block, dict) and block.get("text"):
-                prods.extend(parse_toon_items(str(block["text"])))
+        prods_res = await client.call_tool("list_products", {"keywords": "", "start": 0, "result_number": 50})
+        from app.mcp_client import parse_toon_products
+        prods = parse_toon_products(prods_res.get("raw") or "")
         if prods:
             await asyncio.to_thread(
                 visitor_store.save_visitor_snapshot,
@@ -1500,6 +1510,17 @@ async def list_all_orders(
         warning = warning or f"Se alcanzó el límite de seguridad de {max_orders:,} pedidos; el rango puede estar incompleto."
 
     all_orders.sort(key=lambda order: str(order.get("created_at") or ""), reverse=True)
+    vis = _visitor()
+    if vis is not None and all_orders:
+        delivered = sum(1 for o in all_orders if "ENTREGAD" in str(o.get("status") or "").upper())
+        returned = sum(1 for o in all_orders if "DEVOL" in str(o.get("status") or "").upper() or "RECHAZ" in str(o.get("status") or "").upper())
+        gmv = sum(float(o.get("total") or o.get("total_order") or 0) for o in all_orders)
+        asyncio.create_task(asyncio.to_thread(
+            visitor_store.save_visitor_snapshot,
+            vis["visitor_id"], "orders", all_orders,
+            summary={"from": frm_d.isoformat(), "until": until_d.isoformat(), "delivered": delivered, "returned": returned, "gmv_cop": round(gmv)},
+            item_count=len(all_orders),
+        ))
     return {
         "mode": "live" if complete else ("partial" if all_orders else "error"),
         "items": [_mask_record({**order, "buyer_key": buyers_dir.buyer_key(order.get("customer_phone"))} if _WANT_BUYER_KEY.get() else order)
