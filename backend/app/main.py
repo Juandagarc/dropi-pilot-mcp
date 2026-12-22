@@ -79,7 +79,7 @@ _PUBLIC_API_PREFIXES = ("/api/map/geometry/", "/api/skill/")
 _DEMO_CAPABLE_PREFIXES = (
     "/api/orders", "/api/pilar2/pre-dispatch", "/api/pilar3/pnl", "/api/opportunities",
     "/api/map/catalog", "/api/map/history", "/api/pilar4/stock-combos", "/api/audit/leaks",
-    "/api/delivery-tower", "/api/buyers", "/api/catalog/opportunities", "/api/catalog/status",
+    "/api/delivery-tower", "/api/buyers", "/api/catalog/opportunities", "/api/catalog/products/", "/api/catalog/status",
     "/api/my-products", "/api/daily-summary",
 )
 
