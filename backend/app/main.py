@@ -1130,22 +1130,36 @@ async def get_my_products(demo: bool = True) -> dict[str, Any]:
     if demo:
         return {"mode": "demo", "warning": "Productos ficticios de demostración.", "history_days": 8, "products": _DEMO_MY_PRODUCTS,
                 "sync": {"running": False, "done": 0, "pending": 0}}
-    if _visitor() is not None:
-        return {"mode": "visitor", "products": [], "history_days": 0, "sync": my_products.SYNC,
-                "warning": "«Tus productos» está disponible para la tienda. Con tu cuenta usa la Skill en tu Claude."}
+    vis = _visitor()
+    account_key = f"v:{vis['visitor_id']}" if vis is not None else "store"
     until_d = delivery_tower.today_co()
     listing = await list_all_orders(demo=False, from_date=until_d - timedelta(days=29), until_date=until_d)
     orders = listing.get("items") or []
     cancelled = {str(o.get("order_id")) for o in orders if re.match(r"^(CANCELADO|ANULADO)", delivery_tower.norm_status(o.get("status")))}
     live_orders = [o for o in orders if str(o.get("order_id")) not in cancelled]
-    pending = await asyncio.to_thread(my_products.missing, live_orders)
-    call = _store_call_tool()
-    if pending and call and not my_products.SYNC["running"]:
+    pending = await asyncio.to_thread(my_products.missing, live_orders, account_key)
+    st = my_products.sync_state(account_key)
+    if vis is not None:
+        v_client: DropiMcpClient = vis["client"]
+        async def _call_vis(name: str, args: dict[str, Any], _c=v_client) -> dict[str, Any]:
+            await _c.sync_access_token()
+            return await _c.call_tool(name, args)
+        call = _call_vis
+    else:
+        call = _store_call_tool()
+    if pending and call and not st["running"]:
         async def _paced(name: str, args: dict[str, Any], _call=call) -> dict[str, Any]:
             return await _call(name, args)
-        asyncio.create_task(my_products.sync(_paced, live_orders, rate_per_min=25))
-    data = await asyncio.to_thread(my_products.report, until_d, cancelled)
-    return {"mode": listing.get("mode"), "warning": listing.get("warning"), "sync": {**my_products.SYNC, "pending": len(pending)}, **data}
+        asyncio.create_task(my_products.sync(_paced, live_orders, rate_per_min=25, account_key=account_key))
+    data = await asyncio.to_thread(my_products.report, until_d, cancelled, account_key)
+    if vis is not None and data.get("products"):
+        asyncio.create_task(asyncio.to_thread(
+            visitor_store.save_visitor_snapshot,
+            vis["visitor_id"], "my_products", data["products"],
+            summary={"history_days": data.get("history_days", 0)},
+            item_count=len(data["products"]),
+        ))
+    return {"mode": listing.get("mode"), "warning": listing.get("warning"), "sync": {**st, "pending": len(pending)}, **data}
 
 
 @app.get("/api/daily-summary")

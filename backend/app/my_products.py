@@ -15,6 +15,13 @@ from . import catalog_snapshot as cs
 from .mcp_client import parse_toon_items
 
 SYNC: dict[str, Any] = {"running": False, "done": 0, "pending": 0}
+_SYNC_BY_ACCOUNT: dict[str, dict[str, Any]] = {}
+
+
+def sync_state(account_key: str = "store") -> dict[str, Any]:
+    if account_key == "store":
+        return SYNC
+    return _SYNC_BY_ACCOUNT.setdefault(account_key, {"running": False, "done": 0, "pending": 0})
 
 
 def _ensure(conn) -> None:
@@ -22,25 +29,35 @@ def _ensure(conn) -> None:
         order_id TEXT, product_id INTEGER, product_name TEXT, qty INTEGER, unit_price REAL, created_at TEXT,
         PRIMARY KEY (order_id, product_id))""")
     conn.execute("CREATE TABLE IF NOT EXISTS order_items_done (order_id TEXT PRIMARY KEY, created_at TEXT)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS visitor_order_items (
+        account_key TEXT, order_id TEXT, product_id INTEGER, product_name TEXT, qty INTEGER, unit_price REAL, created_at TEXT,
+        PRIMARY KEY (account_key, order_id, product_id))""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS visitor_order_items_done (
+        account_key TEXT, order_id TEXT, created_at TEXT,
+        PRIMARY KEY (account_key, order_id))""")
     conn.commit()
 
 
-def missing(orders: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def missing(orders: list[dict[str, Any]], account_key: str = "store") -> list[dict[str, Any]]:
     conn = cs.connect()
     try:
         _ensure(conn)
-        done = {r[0] for r in conn.execute("SELECT order_id FROM order_items_done")}
+        if account_key == "store":
+            done = {r[0] for r in conn.execute("SELECT order_id FROM order_items_done")}
+        else:
+            done = {r[0] for r in conn.execute("SELECT order_id FROM visitor_order_items_done WHERE account_key=?", (account_key,))}
     finally:
         conn.close()
     return [o for o in orders if str(o.get("order_id")) not in done]
 
 
 async def sync(call: Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]], orders: list[dict[str, Any]],
-               rate_per_min: int = 40) -> None:
-    if SYNC["running"]:
+               rate_per_min: int = 40, account_key: str = "store") -> None:
+    st = sync_state(account_key)
+    if st["running"]:
         return
-    todo = missing(orders)
-    SYNC.update(running=True, done=0, pending=len(todo))
+    todo = missing(orders, account_key=account_key)
+    st.update(running=True, done=0, pending=len(todo))
     conn = cs.connect()
     try:
         _ensure(conn)
@@ -58,29 +75,43 @@ async def sync(call: Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]],
                             continue
                         if not pid:
                             continue
-                        conn.execute("INSERT OR REPLACE INTO order_items VALUES (?,?,?,?,?,?)",
-                                     (oid, pid, it.get("product_name") or "", int(float(it.get("qty") or 1)),
-                                      float(it.get("unit_price") or 0), str(o.get("created_at") or "")[:10]))
-                    conn.execute("INSERT OR REPLACE INTO order_items_done VALUES (?,?)", (oid, str(o.get("created_at") or "")[:10]))
+                        if account_key == "store":
+                            conn.execute("INSERT OR REPLACE INTO order_items VALUES (?,?,?,?,?,?)",
+                                         (oid, pid, it.get("product_name") or "", int(float(it.get("qty") or 1)),
+                                          float(it.get("unit_price") or 0), str(o.get("created_at") or "")[:10]))
+                        else:
+                            conn.execute("INSERT OR REPLACE INTO visitor_order_items VALUES (?,?,?,?,?,?,?)",
+                                         (account_key, oid, pid, it.get("product_name") or "", int(float(it.get("qty") or 1)),
+                                          float(it.get("unit_price") or 0), str(o.get("created_at") or "")[:10]))
+                    if account_key == "store":
+                        conn.execute("INSERT OR REPLACE INTO order_items_done VALUES (?,?)", (oid, str(o.get("created_at") or "")[:10]))
+                    else:
+                        conn.execute("INSERT OR REPLACE INTO visitor_order_items_done VALUES (?,?,?)",
+                                     (account_key, oid, str(o.get("created_at") or "")[:10]))
                     conn.commit()
             except Exception:
                 pass
-            SYNC["done"] += 1
+            st["done"] += 1
             await asyncio.sleep(max(0.0, interval - (time.monotonic() - t0)))
     finally:
         conn.close()
-        SYNC["running"] = False
+        st["running"] = False
 
 
-def report(today: date, cancelled_ids: set[str] | None = None) -> dict[str, Any]:
+def report(today: date, cancelled_ids: set[str] | None = None, account_key: str = "store") -> dict[str, Any]:
     cancelled_ids = cancelled_ids or set()
     conn = cs.connect()
     try:
         _ensure(conn)
         d30 = (today - timedelta(days=29)).isoformat()
         d7 = (today - timedelta(days=6)).isoformat()
-        rows = conn.execute("""SELECT product_id, MAX(product_name), order_id, qty, created_at FROM order_items
-                               WHERE created_at >= ? GROUP BY order_id, product_id""", (d30,)).fetchall()
+        if account_key == "store":
+            rows = conn.execute("""SELECT product_id, MAX(product_name), order_id, qty, created_at FROM order_items
+                                   WHERE created_at >= ? GROUP BY order_id, product_id""", (d30,)).fetchall()
+        else:
+            rows = conn.execute("""SELECT product_id, MAX(product_name), order_id, qty, created_at FROM visitor_order_items
+                                   WHERE account_key = ? AND created_at >= ? GROUP BY order_id, product_id""",
+                                (account_key, d30)).fetchall()
         agg: dict[int, dict[str, Any]] = {}
         for pid, name, oid, qty, created in rows:
             if oid in cancelled_ids:
