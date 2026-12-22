@@ -368,6 +368,98 @@ def opportunities(q: str = "", include: list[str] | None = None, exclude: list[s
         conn.close()
 
 
+def product_history(product_id: int, days: int = 30) -> dict[str, Any] | None:
+    """Serie histórica diaria de stock, movimientos, precios y proveedores alternativos de un producto."""
+    if not _db_path().exists():
+        return None
+    conn = connect()
+    try:
+        prod = conn.execute(
+            "SELECT id, name, categories, supplier_id, sale_price, suggested_price, image_url, name_key "
+            "FROM products WHERE id = ?",
+            (int(product_id),),
+        ).fetchone()
+        if prod is None:
+            return None
+        rows = conn.execute(
+            "SELECT day, stock, sale_price FROM snapshots WHERE product_id = ? ORDER BY day DESC LIMIT ?",
+            (int(product_id), max(1, min(90, int(days)))),
+        ).fetchall()
+        rows = list(reversed(rows))
+        series: list[dict[str, Any]] = []
+        total_moved = 0
+        total_restocked = 0
+        price_changes = 0
+        prev_stock: int | None = None
+        prev_price: float | None = None
+        for day, stock, sale_price in rows:
+            s_val = int(stock or 0)
+            p_val = float(sale_price or 0)
+            stock_delta = (s_val - prev_stock) if prev_stock is not None else 0
+            moved = (prev_stock - s_val) if (prev_stock is not None and prev_stock > s_val) else 0
+            restocked = (s_val - prev_stock) if (prev_stock is not None and s_val > prev_stock) else 0
+            price_delta = (p_val - prev_price) if prev_price is not None else 0.0
+            if prev_price is not None and p_val != prev_price:
+                price_changes += 1
+            total_moved += moved
+            total_restocked += restocked
+            series.append({
+                "day": day,
+                "stock": s_val,
+                "sale_price": p_val,
+                "stock_delta": stock_delta,
+                "moved": moved,
+                "restocked": restocked,
+                "price_delta": price_delta,
+            })
+            prev_stock = s_val
+            prev_price = p_val
+
+        stocks = [x["stock"] for x in series]
+        prices = [x["sale_price"] for x in series if x["sale_price"] > 0]
+        obs_days = max(1, len(series) - 1) if len(series) > 1 else 1
+        last_day = series[-1]["day"] if series else None
+        alts: list[dict[str, Any]] = []
+        if prod[7]:
+            alt_rows = conn.execute(
+                """SELECT p.id, p.name, p.supplier_id, COALESCE(s.sale_price, p.sale_price), COALESCE(s.stock, 0)
+                   FROM products p
+                   LEFT JOIN snapshots s ON s.product_id = p.id AND s.day = p.last_day
+                   WHERE p.name_key = ? AND p.id <> ?
+                   ORDER BY COALESCE(s.sale_price, p.sale_price) ASC LIMIT 10""",
+                (prod[7], int(product_id)),
+            ).fetchall()
+            alts = [
+                {"id": r[0], "name": r[1], "supplier_id": r[2], "sale_price": r[3], "stock": r[4]}
+                for r in alt_rows
+            ]
+
+        return {
+            "product": {
+                "id": prod[0], "name": prod[1], "categories": prod[2], "supplier_id": prod[3],
+                "sale_price": prod[4], "suggested_price": prod[5], "image_url": prod[6],
+                "stock": stocks[-1] if stocks else 0,
+                "ads_url": ads_library_url(prod[1]),
+            },
+            "summary": {
+                "days": len(series),
+                "last_day": last_day,
+                "total_moved": total_moved,
+                "total_restocked": total_restocked,
+                "avg_daily_moved": round(total_moved / obs_days, 1) if len(series) > 1 else 0.0,
+                "price_changes": price_changes,
+                "min_stock": min(stocks) if stocks else 0,
+                "max_stock": max(stocks) if stocks else 0,
+                "min_price": min(prices) if prices else float(prod[4] or 0),
+                "max_price": max(prices) if prices else float(prod[4] or 0),
+            },
+            "series": series,
+            "alternatives": alts,
+        }
+    finally:
+        conn.close()
+
+
 def categories(limit: int = 40) -> list[str]:
     if not _db_path().exists():
         return []

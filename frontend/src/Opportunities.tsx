@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Calculator, Copy, ExternalLink, Search, Star, TrendingUp } from 'lucide-react';
+import { BarChart2, Calculator, Copy, ExternalLink, Search, Star, TrendingUp, X } from 'lucide-react';
 import { C, card, btn, eyebrow, h1, muted } from './theme';
 import { Live } from './Pili';
 
@@ -27,11 +27,25 @@ export default function Opportunities({ demo }: { demo: boolean }) {
   const [sort, setSort] = useState('moved');
   const [copied, setCopied] = useState<number | null>(null);
   const [calcFor, setCalcFor] = useState<number | null>(null);
+  const [histFor, setHistFor] = useState<Item | null>(null);
+  const [histData, setHistData] = useState<any>(null);
+  const [histLoading, setHistLoading] = useState(false);
   const [saved, setSaved] = useState<Item[]>(() => { try { return JSON.parse(localStorage.getItem('dp_saved_products') || '[]'); } catch { return []; } });
   const [onlySaved, setOnlySaved] = useState(false);
   const toggleSave = (p: Item) => {
     const next = saved.some((x) => x.id === p.id) ? saved.filter((x) => x.id !== p.id) : [...saved, p];
     setSaved(next); localStorage.setItem('dp_saved_products', JSON.stringify(next));
+  };
+  const openHistory = async (p: Item) => {
+    setHistFor(p);
+    setHistData(null);
+    setHistLoading(true);
+    try {
+      const r = await fetch(`/api/catalog/products/${p.id}/history?demo=${demo}&days=30`);
+      if (r.ok) setHistData(await r.json());
+    } finally {
+      setHistLoading(false);
+    }
   };
 
   const load = async () => {
@@ -123,19 +137,22 @@ export default function Opportunities({ demo }: { demo: boolean }) {
               <div style={{ fontWeight: 900, lineHeight: 1.2 }}>{p.name}</div>
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
                 {p.moved > 0
-                  ? <span style={{ background: C.goodBg, color: C.good, borderRadius: 8, padding: '3px 8px', fontWeight: 900, fontSize: 12 }}>▲ {p.moved.toLocaleString('es-CO')} uds movidas</span>
+                  ? <button type="button" onClick={() => void openHistory(p)} title="Ver estadísticas históricas" style={{ border: 'none', cursor: 'pointer', background: C.goodBg, color: C.good, borderRadius: 8, padding: '3px 8px', fontWeight: 900, fontSize: 12 }}>▲ {p.moved.toLocaleString('es-CO')} uds movidas</button>
                   : <span style={{ background: C.tint, color: C.muted, borderRadius: 8, padding: '3px 8px', fontWeight: 800, fontSize: 12 }}>{days < 2 && !demo ? 'Movimiento: desde la 2.ª foto' : 'Sin movimiento'}</span>}
                 <span style={{ background: C.tint, color: C.inkSoft, borderRadius: 8, padding: '3px 8px', fontWeight: 800, fontSize: 12 }}>{p.suppliers} {p.suppliers === 1 ? 'proveedor' : 'proveedores'}</span>
-                {p.price_changes > 0 && <span style={{ background: C.warnBg, color: C.gold, borderRadius: 8, padding: '3px 8px', fontWeight: 800, fontSize: 12 }}>Cambió de precio</span>}
+                {p.price_changes > 0 && <button type="button" onClick={() => void openHistory(p)} title="Ver cambios de precio" style={{ border: 'none', cursor: 'pointer', background: C.warnBg, color: C.gold, borderRadius: 8, padding: '3px 8px', fontWeight: 800, fontSize: 12 }}>Cambió de precio</button>}
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6, marginTop: 6, fontSize: 12.5 }}>
                 <div><div style={{ color: C.muted, fontWeight: 800 }}>Proveedor</div><strong>{cop(p.sale_price)}</strong></div>
                 <div><div style={{ color: C.muted, fontWeight: 800 }}>Sugerido</div><strong>{cop(p.suggested_price)}</strong></div>
                 <div><div style={{ color: C.muted, fontWeight: 800 }}>Stock</div><strong>{p.stock.toLocaleString('es-CO')}</strong></div>
               </div>
-              <div style={{ display: 'flex', gap: 8, marginTop: 'auto', paddingTop: 10 }}>
-                <a href={p.ads_url} target="_blank" rel="noopener noreferrer" style={{ ...btn('ghost'), padding: '8px 12px', fontSize: 12.5 }}><ExternalLink size={13} /> Anuncios en Meta</a>
-                <button type="button" onClick={() => { void navigator.clipboard?.writeText(String(p.id)); setCopied(p.id); window.setTimeout(() => setCopied(null), 1200); }} style={{ ...btn('soft'), padding: '8px 10px', fontSize: 12.5 }}>
+              <div style={{ display: 'flex', gap: 6, marginTop: 'auto', paddingTop: 10, flexWrap: 'wrap' }}>
+                <a href={p.ads_url} target="_blank" rel="noopener noreferrer" style={{ ...btn('ghost'), padding: '8px 10px', fontSize: 12 }}><ExternalLink size={13} /> Ads</a>
+                <button type="button" title="Estadísticas históricas de stock y precio" onClick={() => void openHistory(p)} style={{ ...btn('soft'), padding: '8px 10px', fontSize: 12 }}>
+                  <BarChart2 size={13} /> Historial
+                </button>
+                <button type="button" onClick={() => { void navigator.clipboard?.writeText(String(p.id)); setCopied(p.id); window.setTimeout(() => setCopied(null), 1200); }} style={{ ...btn('soft'), padding: '8px 10px', fontSize: 12 }}>
                   <Copy size={13} /> {copied === p.id ? 'Copiado' : 'ID'}
                 </button>
                 <button type="button" title="Calcular precio" onClick={() => setCalcFor(calcFor === p.id ? null : p.id)} style={{ ...btn(calcFor === p.id ? 'gold' : 'soft'), padding: '8px 10px' }}><Calculator size={14} /></button>
@@ -147,6 +164,130 @@ export default function Opportunities({ demo }: { demo: boolean }) {
         ))}
       </div>
       {data && data.items.length === 0 && <div style={{ ...card, color: C.muted }}>{days ? 'No hay productos con esos filtros.' : 'La primera foto del catálogo se está tomando. Vuelve en unos minutos.'}</div>}
+      {histFor && (
+        <HistoryModal
+          product={histFor}
+          data={histData}
+          loading={histLoading}
+          onClose={() => { setHistFor(null); setHistData(null); }}
+        />
+      )}
+    </div>
+  );
+}
+
+function HistoryModal({ product, data, loading, onClose }: { product: Item; data: any; loading: boolean; onClose: () => void }) {
+  const sum = data?.summary;
+  const series: Array<{ day: string; stock: number; sale_price: number; stock_delta: number; moved: number; restocked: number; price_delta: number }> = data?.series || [];
+  const alts: Array<{ id: number; name: string; supplier_id: number | null; sale_price: number; stock: number }> = data?.alternatives || [];
+  const maxStock = Math.max(1, ...series.map((s) => s.stock));
+
+  return (
+    <div onClick={onClose} style={{ position: 'fixed', inset: 0, zIndex: 60, background: 'rgba(0,0,0,0.72)', display: 'grid', placeItems: 'center', padding: 16 }}>
+      <div onClick={(e) => e.stopPropagation()} className="dp-rise" style={{ ...card, maxWidth: 820, width: '100%', maxHeight: '88vh', overflowY: 'auto', display: 'grid', gap: 16 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
+          <div>
+            <span style={eyebrow()}>Estadísticas históricas · ID {product.id}</span>
+            <h3 style={{ ...h1, fontSize: 22, marginTop: 8 }}>{product.name}</h3>
+          </div>
+          <button type="button" onClick={onClose} style={{ ...btn('soft'), padding: 8 }} aria-label="Cerrar"><X size={16} /></button>
+        </div>
+
+        {loading && <div style={{ color: C.muted, fontWeight: 800 }}>Cargando historial de fotos diarias…</div>}
+
+        {!loading && sum && (
+          <>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 10 }}>
+              <div style={{ background: C.creamSoft, border: `1px solid ${C.line}`, borderRadius: 12, padding: 12 }}>
+                <div style={{ fontSize: 11, fontWeight: 900, color: C.muted }}>VENDIDAS ({sum.days}d)</div>
+                <div style={{ fontSize: 22, fontWeight: 900, color: C.good, marginTop: 4 }}>{Number(sum.total_moved || 0).toLocaleString('es-CO')} uds</div>
+                <div style={{ fontSize: 12, color: C.inkSoft }}>{sum.avg_daily_moved} uds/día</div>
+              </div>
+              <div style={{ background: C.creamSoft, border: `1px solid ${C.line}`, borderRadius: 12, padding: 12 }}>
+                <div style={{ fontSize: 11, fontWeight: 900, color: C.muted }}>REPOSICIONES</div>
+                <div style={{ fontSize: 22, fontWeight: 900, color: C.ink, marginTop: 4 }}>+{Number(sum.total_restocked || 0).toLocaleString('es-CO')} uds</div>
+                <div style={{ fontSize: 12, color: C.inkSoft }}>entradas de stock</div>
+              </div>
+              <div style={{ background: C.creamSoft, border: `1px solid ${C.line}`, borderRadius: 12, padding: 12 }}>
+                <div style={{ fontSize: 11, fontWeight: 900, color: C.muted }}>PRECIO PROVEEDOR</div>
+                <div style={{ fontSize: 18, fontWeight: 900, color: sum.price_changes > 0 ? C.gold : C.ink, marginTop: 4 }}>
+                  {sum.min_price === sum.max_price ? cop(sum.min_price) : `${cop(sum.min_price)} – ${cop(sum.max_price)}`}
+                </div>
+                <div style={{ fontSize: 12, color: C.inkSoft }}>{sum.price_changes} {sum.price_changes === 1 ? 'cambio' : 'cambios'}</div>
+              </div>
+              <div style={{ background: C.creamSoft, border: `1px solid ${C.line}`, borderRadius: 12, padding: 12 }}>
+                <div style={{ fontSize: 11, fontWeight: 900, color: C.muted }}>RANGO DE STOCK</div>
+                <div style={{ fontSize: 18, fontWeight: 900, color: C.ink, marginTop: 4 }}>
+                  {Number(sum.min_stock || 0).toLocaleString('es-CO')} – {Number(sum.max_stock || 0).toLocaleString('es-CO')}
+                </div>
+                <div style={{ fontSize: 12, color: C.inkSoft }}>Actual: {product.stock.toLocaleString('es-CO')}</div>
+              </div>
+            </div>
+
+            {series.length > 0 && (
+              <div style={{ background: C.creamSoft, border: `1px solid ${C.line}`, borderRadius: 12, padding: 14 }}>
+                <div style={{ fontSize: 12, fontWeight: 900, color: C.muted, marginBottom: 10, textTransform: 'uppercase' }}>Evolución diaria del stock</div>
+                <div style={{ display: 'flex', alignItems: 'flex-end', gap: 6, height: 110 }}>
+                  {series.map((s) => {
+                    const hPct = Math.max(6, Math.round((s.stock / maxStock) * 100));
+                    const barColor = s.moved > 0 ? C.good : s.restocked > 0 ? C.gold : C.brand;
+                    return (
+                      <div key={s.day} title={`${s.day}: ${s.stock} uds · ${cop(s.sale_price)}`} style={{ flex: 1, minWidth: 16, display: 'grid', justifyItems: 'center', gap: 4 }}>
+                        <div style={{ fontSize: 10, fontWeight: 800, color: C.inkSoft }}>{s.stock}</div>
+                        <div style={{ width: '100%', maxWidth: 34, height: `${hPct}%`, minHeight: 8, borderRadius: 6, background: barColor }} />
+                        <div style={{ fontSize: 10, color: C.muted }}>{s.day.slice(5)}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                <thead>
+                  <tr style={{ textAlign: 'left', color: C.muted, borderBottom: `1px solid ${C.line}` }}>
+                    <th style={{ padding: '8px 6px' }}>Fecha</th>
+                    <th style={{ padding: '8px 6px' }}>Stock</th>
+                    <th style={{ padding: '8px 6px' }}>Cambio stock</th>
+                    <th style={{ padding: '8px 6px' }}>Precio proveedor</th>
+                    <th style={{ padding: '8px 6px' }}>Cambio precio</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[...series].reverse().map((s) => (
+                    <tr key={s.day} style={{ borderBottom: `1px solid ${C.line}` }}>
+                      <td style={{ padding: '8px 6px', fontWeight: 800 }}>{s.day}</td>
+                      <td style={{ padding: '8px 6px' }}>{s.stock.toLocaleString('es-CO')}</td>
+                      <td style={{ padding: '8px 6px', fontWeight: 800, color: s.moved > 0 ? C.good : s.restocked > 0 ? C.gold : C.muted }}>
+                        {s.moved > 0 ? `▼ -${s.moved.toLocaleString('es-CO')} vendidas` : s.restocked > 0 ? `▲ +${s.restocked.toLocaleString('es-CO')} reposición` : '—'}
+                      </td>
+                      <td style={{ padding: '8px 6px', fontWeight: 800 }}>{cop(s.sale_price)}</td>
+                      <td style={{ padding: '8px 6px', fontWeight: 800, color: s.price_delta > 0 ? C.bad : s.price_delta < 0 ? C.good : C.muted }}>
+                        {s.price_delta > 0 ? `+${cop(s.price_delta)}` : s.price_delta < 0 ? `-${cop(Math.abs(s.price_delta))}` : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {alts.length > 0 && (
+              <div style={{ background: C.creamSoft, border: `1px solid ${C.line}`, borderRadius: 12, padding: 12 }}>
+                <div style={{ fontSize: 12, fontWeight: 900, color: C.muted, marginBottom: 8, textTransform: 'uppercase' }}>Otros proveedores del mismo producto ({alts.length})</div>
+                <div style={{ display: 'grid', gap: 6 }}>
+                  {alts.map((a) => (
+                    <div key={a.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 13, padding: '6px 8px', borderRadius: 8, background: C.bg }}>
+                      <span>ID <strong>{a.id}</strong> · {a.name}</span>
+                      <span><strong>{cop(a.sale_price)}</strong> · Stock {Number(a.stock || 0).toLocaleString('es-CO')}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
     </div>
   );
 }

@@ -1074,6 +1074,51 @@ async def get_catalog_opportunities(demo: bool = True, q: str = "", include: str
     return data
 
 
+@app.get("/api/catalog/products/{product_id}/history")
+async def get_catalog_product_history(product_id: int, demo: bool = True, days: int = 30) -> dict[str, Any]:
+    """Estadísticas históricas diarias de stock, unidades movidas y cambios de precio de un producto."""
+    if demo:
+        base = next((p for p in _DEMO_OPPORTUNITIES if p["id"] == product_id), _DEMO_OPPORTUNITIES[0])
+        today = delivery_tower.today_co()
+        series = []
+        s = int(base["stock"]) + int(base["moved"])
+        p = float(base["sale_price"])
+        prev_s, prev_p = None, None
+        step = max(1, int(base["moved"]) // 6)
+        for i in range(7):
+            day = (today - timedelta(days=6 - i)).isoformat()
+            if i == 3 and base["price_changes"] > 0:
+                p = p + 2000
+            if i > 0:
+                s = max(0, s - step)
+            moved = (prev_s - s) if (prev_s is not None and prev_s > s) else 0
+            series.append({
+                "day": day, "stock": s, "sale_price": p,
+                "stock_delta": (s - prev_s) if prev_s is not None else 0,
+                "moved": moved, "restocked": 0,
+                "price_delta": (p - prev_p) if prev_p is not None else 0.0,
+            })
+            prev_s, prev_p = s, p
+        return {
+            "mode": "demo",
+            "product": {**base, "image_url": "", "supplier_id": None, "ads_url": catalog_snapshot.ads_library_url(base["name"])},
+            "summary": {
+                "days": len(series), "last_day": series[-1]["day"],
+                "total_moved": sum(x["moved"] for x in series), "total_restocked": 0,
+                "avg_daily_moved": round(sum(x["moved"] for x in series) / 6, 1),
+                "price_changes": base["price_changes"],
+                "min_stock": min(x["stock"] for x in series), "max_stock": max(x["stock"] for x in series),
+                "min_price": min(x["sale_price"] for x in series), "max_price": max(x["sale_price"] for x in series),
+            },
+            "series": series,
+            "alternatives": [],
+        }
+    hist = await asyncio.to_thread(catalog_snapshot.product_history, product_id, max(1, min(90, days)))
+    if hist is None:
+        raise HTTPException(404, "Producto no encontrado en las fotos del catálogo.")
+    return {"mode": "live", **hist}
+
+
 @app.post("/api/catalog/crawl")
 async def start_catalog_crawl() -> dict[str, Any]:
     """Toma ya la foto del catálogo (solo el dueño). Corre en segundo plano."""
